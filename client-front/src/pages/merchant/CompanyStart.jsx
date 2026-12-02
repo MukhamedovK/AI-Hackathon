@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { ArrowLeft, Building2, UsersRound } from 'lucide-react'
 import './Merchant.css'
 
-export function CompanyStart({ requiresApi = false, rejected = false }) {
+export function CompanyStart({ rejected = false }) {
   return <main className="merchant-enrollment">
     <section className="merchant-enrollment-card merchant-choice-card panel">
       <Link className="back-link" to="/profil"><ArrowLeft size={16} /> Profilga qaytish</Link>
@@ -21,7 +21,6 @@ export function CompanyStart({ requiresApi = false, rejected = false }) {
           <span>Ro‘yxatdan kompaniya tanlang</span>
         </Link>
       </div>
-      {requiresApi && <p className="form-error" role="alert">Kompaniyalar ro‘yxatini ko‘rish uchun API rejimini ishga tushiring.</p>}
     </section>
   </main>
 }

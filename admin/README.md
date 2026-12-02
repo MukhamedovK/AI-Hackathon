@@ -4,9 +4,9 @@ MarketWatch is the regulator workspace for live seller listings, price observati
 
 ## Run locally
 
-Start the backend on port 3001. In `admin/`, run `npm ci` and `npm run dev`. Vite proxies `/api` to `http://127.0.0.1:3001` by default. Set `API_URL` in `.env` to use a different backend. Sign in with the administrator phone number and password.
+Set `API_URL` in `admin/.env` to the backend origin or its `/api` URL. Use `.env.example` as a template. In `admin/`, run `npm ci` and `npm run dev`. Vite proxies `/api` to the backend configured in that file. Sign in with the administrator phone number and password.
 
-For a production build, run `npm run build`. Set `API_URL` to the backend origin for direct API calls, or leave it unset and serve the API under `/api` on the same origin. Configure the matching backend `CORS_ORIGINS` for direct calls. Rewrite client routes to `index.html`.
+For a production build, provide `admin/.env` in the build directory and run `npm run build`. The build requires a valid `API_URL` and uses it for direct API requests. Include the deployed frontend origin in backend `CORS_ORIGINS` and rewrite client routes to `index.html`. Rebuild after changing the URL.
 
 ## Dashboard workflow
 

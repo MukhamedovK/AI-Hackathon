@@ -1,5 +1,6 @@
 import { PriceObservation } from '../models/price-observation.js';
 import { demoCompanyIds } from './market-provenance.js';
+import { listingBranches } from './branch-locations.js';
 
 export const listingSource = 'Merchant listing';
 export const listingPrice = (product) => Math.round(product.price * (100 - (product.discount ?? 0))) / 100;
@@ -14,7 +15,8 @@ export async function recordListingPrice(product, session) {
   };
   const before = await PriceObservation.findOne(filter).session(session).lean();
   const price = listingPrice(product);
-  const area = product.area?._id ?? product.area ?? null;
+  const branch = (await listingBranches([product], session)).get(String(product._id));
+  const area = branch.available[0]?.area ?? branch.assigned?.area ?? product.area ?? null;
   if (before?.listing?.price === price && String(before.listing.area ?? null) === String(area)) return;
 
   // Store the public listing snapshot even when a regulator import supplies the monitoring price.

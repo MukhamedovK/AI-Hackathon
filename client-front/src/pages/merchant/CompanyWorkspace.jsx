@@ -1,3 +1,4 @@
+import { ScrollBatch } from '../../components/ScrollBatch.jsx'
 import { useEffect, useState } from 'react'
 import { useDispatch } from 'react-redux'
 import { Link, Outlet, useOutletContext } from 'react-router-dom'
@@ -78,13 +79,13 @@ function CompanyDetails({ companyId }) {
     {company.joinRequests && <section className="panel">
       <div className="merchant-panel-title"><h2>Xodimlar arizalari</h2></div>
       {company.joinRequests.length === 0 ? <p className="merchant-empty">Yangi arizalar mavjud emas.</p> : <ul className="merchant-info-list divide-y">
-        {company.joinRequests.map(({ _id, phoneNumber }) => <li key={_id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+        <ScrollBatch items={company.joinRequests}>{({ _id, phoneNumber }) => <li key={_id} className="flex flex-wrap items-center justify-between gap-3 p-4">
           <p>{phoneNumber}</p>
           <div className="merchant-actions">
             <button className="btn btn-sm btn-primary" type="button" disabled={busy} onClick={() => decide(_id, true)}>Tasdiqlash</button>
             <button className="btn btn-sm btn-outline" type="button" disabled={busy} onClick={() => decide(_id, false)}>Rad etish</button>
           </div>
-        </li>)}
+        </li>}</ScrollBatch>
       </ul>}
     </section>}
     {error && <p className="form-error" role="alert">{error}</p>}

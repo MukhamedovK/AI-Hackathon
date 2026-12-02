@@ -7,6 +7,8 @@ import { Product } from '../models/product.js';
 import { approvedCompany } from './companies.js';
 import { demoCategoryIds, demoCompanyIds } from './market-provenance.js';
 import { listingPrice, listingSource } from './price-monitoring.js';
+import { Area } from '../models/area.js';
+import { listingBranches } from './branch-locations.js';
 
 function entryFields(entry) {
   return entry.kind === 'merchant'
@@ -18,8 +20,10 @@ export async function monitoringDirectory(session = null) {
   const companies = await Company.find({ ...approvedCompany, _id: { $nin: demoCompanyIds } })
     .select('name company_rating').session(session).lean();
   const listings = await Product.find({ company: { $in: companies.map(({ _id }) => _id) } })
-    .select('name area location company category unit stock price discount updatedAt')
-    .populate({ path: 'area', select: 'name', ordered: true }).session(session).lean();
+    .select('name branch area location company category unit stock price discount updatedAt')
+    .session(session).lean();
+  const locations = await listingBranches(listings, session);
+  const areas = new Map((await Area.find().select('name').session(session).lean()).map(({ _id, name }) => [String(_id), name]));
   const entries = await MarketEntry.find().session(session).lean();
   const allCategories = await Category.find().select('name').session(session).lean();
 
@@ -40,8 +44,12 @@ export async function monitoringDirectory(session = null) {
     products.set(id, {
       id, name: listing.name, categoryId: String(listing.category), unit: listing.unit ?? 'item', active: true, linked: true, merchantId,
     });
-    const region = listing.area?.name ?? listing.location;
-    if (region) regions.get(merchantId).add(region);
+    const { assigned, available } = locations.get(id);
+    const branchAreas = available.length ? available.map(({ area }) => area) : [assigned?.area ?? listing.area];
+    for (const area of branchAreas) {
+      const region = areas.get(String(area)) ?? listing.location;
+      if (region) regions.get(merchantId).add(region);
+    }
     if (listing.stock > 0 && listing.updatedAt) {
       currentOffers.push({
         id: 'listing-' + id, productId: id, merchantId, price: listingPrice(listing), quantity: 1,
@@ -71,8 +79,9 @@ export async function monitoringDirectory(session = null) {
   };
 }
 
-export async function dashboardSnapshot() {
+export async function dashboardSnapshot(compact = false) {
   const directory = await monitoringDirectory();
+  if (compact) return { version: 1, ...directory, currentOffers: [], observations: [], reviews: {}, imports: [] };
   const [stored, imports] = await Promise.all([
     PriceObservation.find({
       productId: { $in: directory.products.map(({ id }) => id) },
@@ -91,4 +100,85 @@ export async function dashboardSnapshot() {
       id: String(_id), source, createdAt: createdAt.toISOString(), added, updated,
     })),
   };
+}
+
+const serializeObservation = ({ _id, productId, merchantId, date, price, quantity, source }) => ({
+  id: String(_id), productId: String(productId), merchantId: String(merchantId), date, price, quantity, source,
+});
+
+export async function dashboardFeed(query, { limit, offset }) {
+  const directory = await monitoringDirectory();
+  const page = (rows, total = rows.length) => ({ rows, total, nextOffset: offset + limit < total ? offset + limit : null });
+  const normal = (value) => String(value ?? '').normalize('NFKC').replace(/[‘’ʻʼ`]/gu, "'").trim().replace(/\s+/g, ' ').toLowerCase();
+  if (['products', 'merchants', 'categories'].includes(query.kind)) {
+    const rows = directory[query.kind].filter((item) => (!query.category || item.categoryId === query.category)
+      && (!query.type || item.type === query.type)
+      && normal(item.name + ' ' + (item.region ?? '')).includes(normal(query.q)));
+    return page(rows.slice(offset, offset + limit), rows.length);
+  }
+  if (query.kind === 'imports') {
+    const total = await PriceImport.countDocuments();
+    const rows = await PriceImport.find().sort({ createdAt: -1, _id: -1 }).skip(offset).limit(limit).lean();
+    return page(rows.map(({ _id, source, createdAt, added, updated }) => ({
+      id: String(_id), source, createdAt: createdAt.toISOString(), added, updated,
+    })), total);
+  }
+  const products = new Map(directory.products.map((item) => [item.id, item]));
+  const merchants = new Map(directory.merchants.map((item) => [item.id, item]));
+  const q = normal(query.q);
+  const filter = {
+    productId: { $in: [...products.keys()].filter((id) => !query.product || id === query.product) },
+    merchantId: { $in: [...merchants.keys()].filter((id) => !query.merchant || id === query.merchant) },
+  };
+  const matches = (row) => filter.productId.$in.includes(row.productId)
+    && filter.merchantId.$in.includes(row.merchantId)
+    && normal(products.get(row.productId)?.name + ' ' + merchants.get(row.merchantId)?.name).includes(q);
+  const fetchQuery = PriceObservation.find(filter).sort({ date: -1, _id: 1 }).lean();
+  if (query.kind === 'chart') {
+    if (!query.product) return page([], 0);
+    const latest = await PriceObservation.findOne(filter).sort({ date: -1 }).select('date').lean();
+    if (!latest) return page([], 0);
+    const start = new Date(latest.date);
+    start.setUTCDate(start.getUTCDate() - 89);
+    const rows = await PriceObservation.find({ ...filter, date: { $gte: start.toISOString().slice(0, 10) } }).lean();
+    return { rows: rows.map(serializeObservation) };
+  }
+  if (query.kind === 'history' && !q) {
+    const [rows, total] = await Promise.all([fetchQuery.skip(offset).limit(limit), PriceObservation.countDocuments(filter)]);
+    return page(rows.map(serializeObservation), total);
+  }
+  const stored = await fetchQuery;
+  if (query.kind === 'alerts') {
+    const latest = new Map();
+    const alerts = [];
+    for (const item of stored) {
+      const row = serializeObservation(item);
+      const key = row.productId + ':' + row.merchantId;
+      const current = latest.get(key);
+      latest.set(key, { row, status: item.reviewStatus ?? 'Open' });
+      const product = products.get(row.productId);
+      const merchant = merchants.get(row.merchantId);
+      const ratio = current ? (current.row.price / current.row.quantity) / (row.price / row.quantity) : 0;
+      if (product?.active && merchant?.active && row.price > 0 && ratio >= 1.12
+        && (!query.status || query.status === current.status) && (!query.open || current.status !== 'Closed')) {
+        alerts.push({ id: current.row.id, current: current.row, previous: row, merchant, product,
+          status: current.status, change: (ratio - 1) * 100 });
+      }
+    }
+    alerts.sort((a, b) => b.current.date.localeCompare(a.current.date) || b.change - a.change);
+    if (query.focus) return page(alerts.filter(({ id }) => id === query.focus));
+    return page(alerts.slice(offset, offset + limit), alerts.length);
+  }
+  const rows = stored.map(serializeObservation).filter(matches);
+  if (query.kind === 'history') return page(rows.slice(offset, offset + limit), rows.length);
+  const latest = new Map();
+  for (const row of [...directory.currentOffers.filter(matches), ...rows]) {
+    const product = products.get(row.productId);
+    if (!product?.active || !merchants.get(row.merchantId)?.active) continue;
+    if (product.linked && product.merchantId === row.merchantId && !row.id.startsWith('listing-')) continue;
+    const key = row.productId + ':' + row.merchantId;
+    if (!latest.has(key)) latest.set(key, row);
+  }
+  const offers = [...latest.values()].sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+  return page(offers.slice(offset, offset + limit), offers.length);
 }

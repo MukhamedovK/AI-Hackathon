@@ -6,7 +6,8 @@ import { MarketEntry } from '../models/market-entry.js';
 import { PriceImport } from '../models/price-import.js';
 import { PriceObservation } from '../models/price-observation.js';
 import { Product } from '../models/product.js';
-import { dashboardSnapshot, monitoringDirectory } from '../services/admin-dashboard.js';
+import { dashboardFeed, dashboardSnapshot, monitoringDirectory } from '../services/admin-dashboard.js';
+import { pagination } from '../pagination.js';
 import { previewCsv, validDate } from '../services/admin-csv.js';
 import { observationKey } from '../services/price-monitoring.js';
 import { objectId, readId } from './catalog-shared.js';
@@ -115,18 +116,19 @@ export function createAdminDashboardRouter(authenticate) {
   const router = Router();
   router.use(authenticate, requireAdmin);
 
-  router.get('/snapshot', async (req, res) => res.json(await dashboardSnapshot()));
+  router.get('/snapshot', async (req, res) => res.json(await dashboardSnapshot(req.query.compact === '1')));
+  router.get('/feed', async (req, res) => res.json(await dashboardFeed(req.query, pagination(req.query))));
 
   for (const [path, kind, schema] of [
     ['/merchants', 'merchant', merchantInput], ['/products', 'product', productInput],
   ]) {
     router.post(path, validate(schema), async (req, res) => {
       await saveDirectoryEntry(kind, req.body);
-      res.status(201).json(await dashboardSnapshot());
+      res.status(201).json(await dashboardSnapshot(req.query.compact === '1'));
     });
     router.patch(path + '/:id', validate(schema), async (req, res) => {
       await saveDirectoryEntry(kind, req.body, readId(req, 'Entry'));
-      res.json(await dashboardSnapshot());
+      res.json(await dashboardSnapshot(req.query.compact === '1'));
     });
   }
 
@@ -145,7 +147,7 @@ export function createAdminDashboardRouter(authenticate) {
         if (error.code === 11000) throw new HttpError(409, 'Category name already exists.');
         throw error;
       }
-      res.status(update ? 200 : 201).json(await dashboardSnapshot());
+      res.status(update ? 200 : 201).json(await dashboardSnapshot(req.query.compact === '1'));
     };
   }
   router.post('/categories', validate(categoryInput), writeCategory(false));
@@ -156,7 +158,7 @@ export function createAdminDashboardRouter(authenticate) {
   });
   router.post('/imports/publish', validate(publishInput), async (req, res) => {
     await publishPrices(req.body, req.user._id);
-    res.json(await dashboardSnapshot());
+    res.json(await dashboardSnapshot(req.query.compact === '1'));
   });
 
   router.patch('/alerts/:id', validate(reviewInput), async (req, res) => {
@@ -178,7 +180,7 @@ export function createAdminDashboardRouter(authenticate) {
       { $set: { reviewStatus: req.body.status } }, { runValidators: true },
     );
     if (!review.matchedCount) throw new HttpError(409, 'The price changed. Reopen the alert and review it again.');
-    res.json(await dashboardSnapshot());
+    res.json(await dashboardSnapshot(req.query.compact === '1'));
   });
 
   return router;

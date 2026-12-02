@@ -2,7 +2,7 @@ import axios from 'axios'
 
 const tokenKey = 'marketwatch-api-session'
 const client = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL,
+  baseURL: import.meta.env.API_URL,
   withCredentials: true,
   timeout: 12000,
   headers: { 'Accept-Language': 'uz-Latn-UZ' },
@@ -83,7 +83,7 @@ export async function signOut() {
 }
 
 export const companyRequests = {
-  list: async () => (await client.get('/admin/companies/requests')).data.requests,
+  list: async (offset) => (await client.get('/admin/companies/requests', { params: { limit: 20, offset } })).data,
   decide: async (id, approved) => client.patch('/admin/companies/requests/' + encodeURIComponent(id), { approved }),
 }
 
@@ -110,17 +110,18 @@ function snapshot({ data }) {
 
 const collections = { merchant: 'merchants', product: 'products', category: 'categories' }
 export const repository = {
-  load: async () => snapshot(await client.get('/admin/snapshot')),
+  load: async () => snapshot(await client.get('/admin/snapshot', { params: { compact: 1 } })),
+  feed: async (params, signal) => (await client.get('/admin/feed', { params, signal })).data,
   commit: async ({ action, payload }) => {
     if (action === 'review') {
-      return snapshot(await client.patch('/admin/alerts/' + encodeURIComponent(payload.id), { status: payload.status }))
+      return snapshot(await client.patch('/admin/alerts/' + encodeURIComponent(payload.id) + '?compact=1', { status: payload.status }))
     }
-    if (action === 'publish') return snapshot(await client.post('/admin/imports/publish', payload))
+    if (action === 'publish') return snapshot(await client.post('/admin/imports/publish?compact=1', payload))
     const collection = collections[action]
     if (!collection) throw new Error('Bu amalni bajarib bo‘lmaydi.')
     const path = '/admin/' + collection
     const { id, ...fields } = payload
-    return snapshot(id ? await client.patch(path + '/' + encodeURIComponent(id), fields) : await client.post(path, fields))
+    return snapshot(id ? await client.patch(path + '/' + encodeURIComponent(id) + '?compact=1', fields) : await client.post(path + '?compact=1', fields))
   },
   preview: async (input) => (await client.post('/admin/imports/preview', input)).data.rows,
 }

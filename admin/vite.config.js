@@ -1,27 +1,26 @@
-import { env } from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { existsSync, readFileSync } from 'node:fs'
 import dotenv from 'dotenv'
 import tailwindcss from '@tailwindcss/vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
 import { defineConfig } from 'vite'
 
-dotenv.config({ path: fileURLToPath(new URL('./.env', import.meta.url)), quiet: true })
-const apiUrl = env.API_URL?.trim()
-const apiPath = '/api'
+const envFile = new URL('./.env', import.meta.url)
+if (!existsSync(envFile)) throw new Error('Create admin/.env and set API_URL.')
+const target = URL.parse(dotenv.parse(readFileSync(envFile)).API_URL?.trim() ?? '')
+if (!target || !['http:', 'https:'].includes(target.protocol)
+  || target.username || target.password || target.search || target.hash
+  || !['/', '/api', '/api/'].includes(target.pathname)) {
+  throw new Error('API_URL in admin/.env must be an HTTP(S) origin or its /api URL.')
+}
 
 export default defineConfig(({ command }) => {
-  const target = apiUrl ? URL.parse(apiUrl) : null
-  if (apiUrl && (!target || !['http:', 'https:'].includes(target.protocol) || target.origin !== apiUrl.replace(/\/$/, ''))) {
-    throw new Error('API_URL must be an HTTP or HTTPS origin')
-  }
-
   return {
     // Development uses a same-origin proxy. Static builds carry only the public API address.
     define: {
-      'import.meta.env.VITE_API_BASE_URL': JSON.stringify(command === 'build' && target ? target.origin + apiPath : apiPath),
+      'import.meta.env.API_URL': JSON.stringify(command === 'build' ? target.origin + '/api' : '/api'),
     },
-    server: { proxy: { [apiPath]: target?.origin ?? 'http://127.0.0.1:3001' } },
+    server: { proxy: { '/api': { target: target.origin, changeOrigin: true } } },
     plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss()],
   }
 })

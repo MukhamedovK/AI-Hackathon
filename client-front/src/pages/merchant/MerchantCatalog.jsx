@@ -1,3 +1,4 @@
+import { ScrollBatch } from '../../components/ScrollBatch.jsx'
 import { useEffect, useState } from 'react'
 import { MessageSquare, Pencil, Plus, Star } from 'lucide-react'
 import { dateText, money, number, unit } from '../../data/catalog.js'
@@ -7,15 +8,21 @@ import { CompanyProductForm } from './CompanyProductForm.jsx'
 function ProductComments({ product, onClose }) {
   const [comments, setComments] = useState(null)
   const [error, setError] = useState('')
+  const [offset, setOffset] = useState(0)
+  const [page, setPage] = useState(null)
 
   useEffect(() => {
     const controller = new AbortController()
-    merchantProductApi.comments(product._id, controller.signal).then(
-      (items) => { if (!controller.signal.aborted) setComments(items) },
+    merchantProductApi.comments(product._id, offset, controller.signal).then(
+      ({ comments: items, nextOffset }) => {
+        if (controller.signal.aborted) return
+        setComments((previous) => offset ? [...(previous ?? []), ...items] : items)
+        setPage({ offset, nextOffset })
+      },
       (failure) => { if (!controller.signal.aborted) setError(companyError(failure)) },
     )
     return () => controller.abort()
-  }, [product._id])
+  }, [product._id, offset])
 
   return <section className="panel mt-4" aria-label="Mahsulot izohlari">
     <div className="merchant-panel-title">
@@ -25,10 +32,11 @@ function ProductComments({ product, onClose }) {
     {error ? <p className="form-error m-4" role="alert">{error}</p>
       : !comments ? <p className="merchant-empty" role="status">Izohlar yuklanmoqda…</p>
         : comments.length ? <ul className="divide-y">
-          {comments.map(({ _id, text, createdAt }) => <li className="p-4" key={_id}>
+          <ScrollBatch items={comments}
+            remote={{ hasMore: page?.nextOffset != null, busy: page?.offset !== offset, load: () => setOffset(page.nextOffset) }}>{({ _id, text, createdAt }) => <li className="p-4" key={_id}>
             <p className="whitespace-pre-wrap break-words">{text}</p>
             <time className="text-sm opacity-70" dateTime={createdAt}>{dateText(createdAt?.slice(0, 10))}</time>
-          </li>)}
+          </li>}</ScrollBatch>
         </ul> : <p className="merchant-empty">Hozircha izohlar yo‘q.</p>}
   </section>
 }
@@ -38,6 +46,9 @@ export function MerchantCatalog() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [revision, setRevision] = useState(0)
+  const [offset, setOffset] = useState(0)
+  const [nextOffset, setNextOffset] = useState(null)
+  const [loadedOffset, setLoadedOffset] = useState(null)
   const [editor, setEditor] = useState(null)
   const editedProduct = editor?.product
   const [commentProductId, setCommentProductId] = useState(null)
@@ -45,12 +56,17 @@ export function MerchantCatalog() {
 
   useEffect(() => {
     const controller = new AbortController()
-    merchantProductApi.list(controller.signal).then(
-      (items) => { if (!controller.signal.aborted) setProducts(items) },
+    merchantProductApi.list(offset, controller.signal).then(
+      ({ products: items, nextOffset }) => {
+        if (controller.signal.aborted) return
+        setProducts((previous) => offset === 0 ? items : [...new Map([...previous, ...items].map((item) => [item._id, item])).values()])
+        setNextOffset(nextOffset)
+        setLoadedOffset(offset)
+      },
       (failure) => { if (!controller.signal.aborted) setError(companyError(failure)) },
     )
     return () => controller.abort()
-  }, [revision])
+  }, [revision, offset])
 
   function saved(product) {
     setProducts((items) => editedProduct
@@ -58,6 +74,10 @@ export function MerchantCatalog() {
       : [product, ...items])
     setNotice(editedProduct ? 'Mahsulot yangilandi.' : 'Mahsulot qo‘shildi.')
     setEditor(null)
+    if (!editedProduct) {
+      setOffset(0)
+      setRevision((value) => value + 1)
+    }
   }
 
   return <>
@@ -79,10 +99,11 @@ export function MerchantCatalog() {
       </div> : !products ? <p className="merchant-empty" role="status">Mahsulotlar yuklanmoqda…</p>
         : !products.length ? <p className="merchant-empty">Hali mahsulot qo‘shilmagan.</p>
           : <div className="merchant-table-scroll"><table className="table merchant-table">
-            <thead><tr><th>Mahsulot</th><th>Hudud</th><th>Narx</th><th>Qoldiq</th><th>Reyting</th><th>Amallar</th></tr></thead>
-            <tbody>{products.map((product) => <tr key={product._id}>
+            <thead><tr><th>Mahsulot</th><th>Filial</th><th>Narx</th><th>Qoldiq</th><th>Reyting</th><th>Amallar</th></tr></thead>
+            <tbody><ScrollBatch items={products} as="tr" columns={6}
+              remote={{ hasMore: nextOffset != null, busy: offset !== loadedOffset, load: () => setOffset(nextOffset) }}>{(product) => <tr key={product._id}>
               <td><strong>{product.name}</strong><small>{product.category?.name}</small></td>
-              <td>{product.area?.name ?? product.location ?? '—'}</td>
+              <td>{product.branch?.name ?? 'Filial tanlanmagan'}</td>
               <td>{money(product.price)} / {unit(product.unit ?? 'item')}</td>
               <td>{number(product.stock, 3)} {unit(product.unit ?? 'item')}</td>
               <td>{product.rating?.value == null ? 'Baholanmagan' : <span className="merchant-rating"><Star size={15} />{number(product.rating.value, 1)} / 5</span>}</td>
@@ -94,7 +115,7 @@ export function MerchantCatalog() {
                   aria-label={`${product.name} — izohlar`}
                   onClick={() => setCommentProductId((id) => id === product._id ? null : product._id)}><MessageSquare size={15} /> Izohlar</button>
               </div></td>
-            </tr>)}</tbody>
+            </tr>}</ScrollBatch></tbody>
           </table></div>}
     </section>
     {commentProduct && <ProductComments key={commentProduct._id} product={commentProduct} onClose={() => setCommentProductId(null)} />}

@@ -71,11 +71,11 @@ Send a merchant access token in `Authorization: Bearer <token>` for every catalo
 | --- | --- |
 | `/api/categories` | `name`. Categories are shared across merchant accounts. |
 | `/api/ratings` | `value`, a merchant-entered score from 0 to 5. |
-| `/api/products` | `name`, `stock`, `image`, `description`, `price`, `area`, and `category`. Optional fields are `unit` on creation, a `rating` ID, a `location` note, and `discount` from 0 to 100. |
+| `/api/products` | `name`, `stock`, `description`, `price`, `branch`, and `category`. Optional fields are `unit` on creation, a `rating` ID, and `discount` from 0 to 100. |
 
-Use `GET /api/areas` with a merchant token to list the Area records. Pass the selected `_id` as `area`, alongside the category ID. Product responses include the area name and code, category name, and rating value if one exists. Existing listings without a unit use `item`. Listings measured in `kg` or `l` support three decimal places in stock. Listings measured in `item` require integer stock. A listing keeps its unit after creation so historical prices stay comparable. Images are HTTP or HTTPS URLs. Send `"discount": null` in a product patch to clear it.
+Use `GET /api/merchants/me/workspace` to find company branch IDs. A product's initial stock is assigned to the selected branch. Product responses include the selected branch, category name, and rating value if one exists. Existing listings without a unit use `item`. Listings measured in `kg` or `l` support three decimal places in stock. Listings measured in `item` require integer stock. Send `"discount": null` in a product patch to clear it.
 
-Startup seeds Uzbekistan's 14 top-level areas, including *Toshkent shahri* and *Toshkent viloyati*, and links older listings whose location matches an area alias. Listings with ambiguous locations retain their existing text. [Uzbekistan Statistics Agency](https://siat.stat.uz/data/3541/?lang=uz)
+Startup seeds Uzbekistan's 14 top-level areas, including *Toshkent shahri* and *Toshkent viloyati*, and links older unassigned listings whose location matches an area alias. The storefront can still show a legacy listing's region until the merchant selects a branch. [Uzbekistan Statistics Agency](https://siat.stat.uz/data/3541/?lang=uz)
 
 Merchants can access only the products and ratings they own. Creating a product requires an active company membership and adds its ID to the company's products. Deleting a category or rating referenced by a product returns 409. The catalog uses MongoDB transactions to keep these links valid during concurrent requests, so use a replica set such as MongoDB Atlas.
 
@@ -86,11 +86,12 @@ These routes require an active merchant account. Branches belong to the company.
 | Method and path | Behavior |
 | --- | --- |
 | `GET /api/merchants/me/workspace` | Returns areas, categories, products, branches, balances and sales |
-| `POST /api/merchants/me/branches` | Adds a branch using `{ name, area, address }` |
+| `POST /api/merchants/me/branches` | Adds a branch using `{ name, area, address, coordinates: { latitude, longitude } }` |
+| `PATCH /api/merchants/me/branches/:id` | Edits those fields on a company branch |
 | `PUT /api/merchants/me/inventory` | Sets an absolute balance using `{ productId, branchId, quantity }` |
 | `POST /api/merchants/me/sales` | Records a sale using `{ productId, branchId, quantity, requestId }`. Use the same UUID when retrying the same sale. |
 
-The first branch balance switches the listing from its legacy standalone stock to the sum of branch balances. Updates and stock reductions commit with the listing stock and sale record in a single transaction. A sale is rejected if the branch lacks stock. Listings with recorded sales remain available for historical references.
+Assigning an older listing to a branch carries over its standalone stock. Changing the selected branch of a managed listing keeps its existing balances at their original branches. The shopper catalog uses the areas of in-stock branches. Updates and stock reductions commit with the listing stock and sale record in a single transaction. A sale is rejected if the branch lacks stock. Listings with recorded sales remain available for historical references.
 
 ## Customer recommendations API
 
@@ -114,3 +115,11 @@ Signed-in users can browse and post comments. Only the author can edit or delete
 Run `npm test` to exercise the account endpoints with an in-memory test store. Set `MARKETWATCH_TEST_MONGO=1` to run the same checks against MongoDB on `127.0.0.1:27017` using a disposable test database.
 
 Set `MARKETWATCH_TEST_REPLICA_URI` to a local replica-set URI on `127.0.0.1` to run the catalog and comments integration test against a separate disposable database.
+
+## Synthetic market data
+
+The storefront requests `GET /api/customer/catalog?limit=20&offset=0` for grouped products, or includes `productId` to page a product's branch offers. Admin data tables use `GET /api/admin/feed?kind=history&limit=20&offset=0`. Merchant products and admin company requests accept the same pagination parameters. Use a limit of 20 or 50 and follow `nextOffset` until it is null. The shopper UI does not request price observations. The admin dashboard requests a compact snapshot and loads chart history only for the selected product.
+
+Run `node scripts/seed-market.mjs --inspect` to see the configured database and record counts. The reset command is `node scripts/seed-market.mjs --apply ABSOLUTE_BACKUP_DIRECTORY EXPECTED_DATABASE`. It requires a replica set, writes and verifies a BSON Extended JSON backup outside the repository, and replaces the listed market collections in one transaction. Existing user documents and refresh sessions are preserved. Company links and saved listing IDs are carried over. Added fixture accounts have no passwords.
+
+The same run writes a CSV with price histories and labels for spikes, drops and level shifts. Its chronological train, validation and test splits keep future observations out of model training. The dashboard receives synthetic observations through the normal API. Anomaly labels stay in the CSV. The frontend JSON fixtures remain in the repository.

@@ -5,16 +5,20 @@ import { Company } from '../models/company.js';
 import { reviewNewCompany } from '../services/companies.js';
 import { demoCompanyIds } from '../services/market-provenance.js';
 import { readId } from './catalog-shared.js';
+import { pagination } from '../pagination.js';
 
 export function createAdminCompaniesRouter(authenticate) {
   const router = Router();
   router.use(authenticate, requireAdmin);
 
   router.get('/requests', async (req, res) => {
-    const requests = await Company.find({ approvalStatus: 'pending', _id: { $nin: demoCompanyIds } })
+    const query = Company.find({ approvalStatus: 'pending', _id: { $nin: demoCompanyIds } })
       .select('name email company_rating ceo createdAt').populate('ceo', 'firstName lastName phoneNumber')
       .sort({ createdAt: 1, _id: 1 });
-    res.json({ requests });
+    if (req.query.limit === undefined && req.query.offset === undefined) return res.json({ requests: await query });
+    const { limit, offset } = pagination(req.query);
+    const rows = await query.skip(offset).limit(limit + 1);
+    return res.json({ requests: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null });
   });
 
   router.patch('/requests/:id', validate(z.strictObject({ approved: z.boolean() })), async (req, res) => {

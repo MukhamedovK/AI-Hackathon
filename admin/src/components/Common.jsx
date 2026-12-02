@@ -1,3 +1,4 @@
+import { ScrollBatch } from './ScrollBatch.jsx'
 import { useEffect, useRef } from 'react'
 import { ArrowDownToLine, X } from 'lucide-react'
 import { decimal, displayName, sourceLabel, statusLabel, unitLabel } from '../data/uzbek.js'
@@ -22,19 +23,19 @@ export function Empty({ children }) {
   return <p className="empty">{children}</p>
 }
 
-export function OffersTable({ db, offers }) {
+export function OffersTable({ db, offers, remote }) {
   const products = Object.fromEntries(db.products.map((item) => [item.id, item]))
   const merchants = Object.fromEntries(db.merchants.map((item) => [item.id, item]))
   if (!offers.length) return <Empty>Filtrlarga mos narx yozuvlari topilmadi.</Empty>
   return <div className="table-scroll"><table className="table market-table">
     <thead><tr><th>Mahsulot</th><th>Sotuvchi</th><th>Qadoq narxi</th><th>Birlik narxi</th><th>Kuzatuv sanasi</th><th>Manba</th></tr></thead>
-    <tbody>{offers.map((item) => <tr key={item.id}>
+    <tbody><ScrollBatch items={offers} as="tr" columns={6} remote={remote}>{(item) => <tr key={item.id}>
       <td className="font-semibold">{displayName(products[item.productId]) || item.productId}</td>
       <td>{displayName(merchants[item.merchantId]) || item.merchantId}</td>
       <td className="whitespace-nowrap">{asMoney(item.price)}<small>{decimal.format(item.quantity)} {unitLabel(products[item.productId]?.unit)}</small></td>
       <td className="font-medium whitespace-nowrap">{asMoney(unitPrice(item))}<small>1 {unitLabel(products[item.productId]?.unit)} uchun</small></td>
       <td className="whitespace-nowrap">{dateLabel(item.date)}</td><td>{sourceLabel(item.source)}</td>
-    </tr>)}</tbody>
+    </tr>}</ScrollBatch></tbody>
   </table></div>
 }
 
@@ -61,7 +62,7 @@ function downloadCsv(db, offers) {
 
 export function ExportPrices({ db, offers }) {
   return <button className="btn btn-outline action-secondary" type="button" disabled={!offers.length} onClick={() => downloadCsv(db, offers)}>
-    <ArrowDownToLine size={17} /> CSV yuklab olish
+    <ArrowDownToLine size={17} /> Yuklangan yozuvlarni CSV qilish
   </button>
 }
 

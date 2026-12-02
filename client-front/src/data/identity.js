@@ -1,6 +1,3 @@
-const iterations = 600_000
-const encoder = new TextEncoder()
-
 export function normalizePhone(value) {
   let phone = String(value ?? '').trim().replace(/[\s()-]/g, '')
   if (/^\d{9}$/.test(phone)) phone = '+998' + phone
@@ -24,27 +21,4 @@ export function validateIdentity(input, register) {
     throw new Error('Ism va familiyangizni kiriting.')
   }
   return { firstName, lastName, phoneNumber, password }
-}
-
-async function derive(password, salt) {
-  if (!globalThis.crypto?.subtle) throw new Error('Kirish uchun sahifani localhost yoki HTTPS orqali oching.')
-  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits'])
-  const buffer = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256)
-  return btoa(String.fromCharCode(...new Uint8Array(buffer)))
-}
-
-// Local demo only. Keep server-side credential storage and verification in the future API.
-export async function hashPassword(password) {
-  const salt = crypto.getRandomValues(new Uint8Array(16))
-  return { salt: btoa(String.fromCharCode(...salt)), digest: await derive(password, salt) }
-}
-
-export async function verifyPassword(password, hash) {
-  if (!hash?.salt || !hash?.digest) return false
-  const salt = Uint8Array.from(atob(hash.salt), (character) => character.charCodeAt(0))
-  const actual = await derive(password, salt)
-  if (actual.length !== hash.digest.length) return false
-  let difference = 0
-  for (let index = 0; index < actual.length; index++) difference |= actual.charCodeAt(index) ^ hash.digest.charCodeAt(index)
-  return difference === 0
 }

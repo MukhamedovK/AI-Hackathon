@@ -13,13 +13,14 @@ export async function seedAndLinkAreas() {
   const byCode = new Map(records.map(({ code, _id }) => [code, _id]));
   const byAlias = new Map(canonicalAreas.flatMap(({ code, name, aliases }) =>
     [name, ...aliases].map((alias) => [areaKey(alias), byCode.get(code)])));
-  const locations = await Product.distinct('location', { area: null, location: { $type: 'string' } });
+  const unassigned = { branch: null, area: null };
+  const locations = await Product.distinct('location', { ...unassigned, location: { $type: 'string' } });
   let linked = 0;
   for (const location of locations) {
     const area = byAlias.get(areaKey(location));
     if (!area) continue;
-    const result = await Product.updateMany({ area: null, location }, { $set: { area } }, { timestamps: false });
+    const result = await Product.updateMany({ ...unassigned, location }, { $set: { area } }, { timestamps: false });
     linked += result.modifiedCount;
   }
-  return { canonical: records.length, linked, unresolved: await Product.countDocuments({ area: null }) };
+  return { canonical: records.length, linked, unresolved: await Product.countDocuments(unassigned) };
 }

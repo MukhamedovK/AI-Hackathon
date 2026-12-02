@@ -155,23 +155,28 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
 
   const stockApi = (method, path, body) => request(method, '/merchants/me' + path, body, merchantToken);
   assert.equal((await request('GET', '/merchants/me/workspace', undefined, token)).status, 403);
-  const branchInput = { name: 'First branch', area: area.id, address: 'Sample street' };
+  const branchInput = { name: 'First branch', area: area.id, address: 'Sample street', coordinates: { latitude: 41.31, longitude: 69.24 } };
   const branchResult = await stockApi('POST', '/branches', branchInput);
   assert.equal(branchResult.status, 201);
   const branchId = branchResult.body.branches[0].id;
+  const updatedPin = { latitude: 40.253, longitude: 68.531 };
+  const editedBranch = await stockApi('PATCH', '/branches/' + branchId, { ...branchInput, coordinates: updatedPin });
+  assert.equal(editedBranch.status, 200);
+  assert.deepEqual(editedBranch.body.branches[0].coordinates, updatedPin);
   assert.equal((await stockApi('POST', '/branches', { ...branchInput, name: 'FIRST BRANCH' })).status, 409);
   const secondBranch = await stockApi('POST', '/branches', { ...branchInput, name: 'Second branch' });
   assert.equal(secondBranch.status, 201);
   const secondBranchId = secondBranch.body.branches.find(({ name }) => name === 'Second branch').id;
   const byWeight = {
-    name: 'Bulk apples', category: category.id, area: area.id, price: 16000, stock: 2.125, unit: 'kg',
-    description: 'Fixture by weight', image: 'https://example.test/bulk.jpg',
+    name: 'Bulk apples', category: category.id, branch: branchId, price: 16000, stock: 2.125, unit: 'kg',
+    description: 'Fixture by weight',
   };
   assert.equal((await request('POST', '/products', { ...byWeight, unit: 'item' }, merchantToken)).status, 400);
   const newListing = await request('POST', '/products', byWeight, merchantToken);
   assert.equal(newListing.status, 201);
   const stock = { branchId, productId: newListing.body.product._id, quantity: 3.125 };
   const foreignBranch = await Branch.create({ ...branchInput, company: demoCompanyIds[0] });
+  assert.equal((await request('POST', '/products', { ...byWeight, branch: foreignBranch.id }, merchantToken)).status, 400);
   assert.equal((await stockApi('PUT', '/inventory', { ...stock, branchId: foreignBranch.id })).status, 404);
   const balances = await Promise.all([
     stockApi('PUT', '/inventory', stock),
@@ -186,6 +191,9 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
   assert.equal((await stockApi('POST', '/sales', { ...sale, requestId: randomUUID(), quantity: 5 })).status, 409);
   const workspace = await stockApi('GET', '/workspace');
   assert.equal(workspace.body.sales.length, 1);
+  const salesPage = await stockApi('GET', '/sales?limit=20&offset=0');
+  assert.deepEqual(salesPage.body, { rows: workspace.body.sales, total: 1, nextOffset: null });
+  assert.deepEqual((await stockApi('GET', '/workspace?compact=1')).body.sales, []);
   assert.equal(workspace.body.sales[0].priceUzs, 16000);
   assert.equal(workspace.body.balances.find((row) => row.branchId === branchId).quantity, 2);
   assert.equal(workspace.body.products.find(({ id }) => id === stock.productId).stock, 3.5);
@@ -202,4 +210,21 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
   const shopper = await request('GET', '/customer/catalog', undefined, merchantToken);
   assert.equal(shopper.body.products.find(({ id }) => id === stock.productId).unit, 'kg');
   assert.equal(shopper.body.observations.find((row) => row.productId === stock.productId).price, 16000);
+  const assignedLegacy = await request('PATCH', '/products/' + listing.id, { branch: secondBranchId }, merchantToken);
+  assert.equal(assignedLegacy.status, 200);
+  assert.equal(assignedLegacy.body.product.stock, 10);
+  assert.equal((await BranchStock.findOne({ product: listing.id, branch: secondBranchId })).quantityMilli, 10000);
+  await PriceObservation.insertMany(Array.from({ length: 55 }, (_, index) => ({
+    productId: listing._id, merchantId: company._id, date: new Date(Date.UTC(2025, 0, index + 1)).toISOString().slice(0, 10),
+    price: 10000 + index, quantity: 1, source: 'Pagination test', origin: 'import',
+  })));
+  const firstPage = await api('GET', '/feed?kind=history&product=' + listing.id + '&limit=20');
+  const secondPage = await api('GET', '/feed?kind=history&product=' + listing.id + '&limit=50&offset=20');
+  assert.equal(firstPage.body.rows.length, 20);
+  assert.equal(firstPage.body.nextOffset, 20);
+  assert.ok(secondPage.body.rows.length >= 35);
+  assert.equal(secondPage.body.nextOffset, null);
+  assert.equal(new Set([...firstPage.body.rows, ...secondPage.body.rows].map(({ id }) => id)).size, firstPage.body.total);
+  assert.equal((await api('GET', '/feed?limit=100')).status, 400);
+  assert.deepEqual((await api('GET', '/snapshot?compact=1')).body.observations, []);
 });

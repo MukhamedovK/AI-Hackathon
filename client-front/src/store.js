@@ -1,5 +1,5 @@
 import { configureStore, createAsyncThunk, createSlice } from '@reduxjs/toolkit'
-import { messageFor, mode, repository } from './data/repository.js'
+import { messageFor, repository } from './data/repository.js'
 
 function task(name, perform, condition) {
   return createAsyncThunk(name, async (argument, { rejectWithValue }) => {
@@ -33,14 +33,13 @@ export const recordProductOpen = (productId) => async (dispatch, getState) => {
 export const saveFavorite = task('customer/favorite', repository.favorite, (_, { getState }) =>
   !getState().customer.favoriteBusy)
 
-export const enrollMerchant = task('merchant/enroll', repository.enrollMerchant)
 export const loadMerchant = task('merchant/load', repository.merchantWorkspace, (_, { getState }) => {
   const { user, merchantStatus } = getState().customer
-  return user?.role === 'merchant' && (mode === 'local' || user.companyStatus === 'active') && !['loading', 'saving'].includes(merchantStatus)
+  return user?.role === 'merchant' && user.companyStatus === 'active' && !['loading', 'saving'].includes(merchantStatus)
 })
 export const changeMerchant = task('merchant/commit', repository.changeMerchant, (_, { getState }) => {
   const { user, merchantStatus } = getState().customer
-  return user?.role === 'merchant' && (mode === 'local' || user.companyStatus === 'active') && merchantStatus === 'ready'
+  return user?.role === 'merchant' && user.companyStatus === 'active' && merchantStatus === 'ready'
 })
 
 const initialState = {
@@ -77,9 +76,6 @@ const customer = createSlice({
       .addCase(saveFavorite.pending, (state) => { state.favoriteBusy = true; state.favoriteError = '' })
       .addCase(saveFavorite.fulfilled, (state, { payload }) => { state.favoriteBusy = false; if (state.user) state.user.favoriteIds = payload })
       .addCase(saveFavorite.rejected, (state, { payload }) => { state.favoriteBusy = false; state.favoriteError = payload?.message })
-      .addCase(enrollMerchant.fulfilled, (state, { payload }) => {
-        if (state.user?.id === payload.id) state.user = payload
-      })
       .addCase(loadMerchant.pending, (state, { meta }) => {
         state.merchantStatus = 'loading'
         state.merchantRequest = meta.requestId
@@ -99,10 +95,10 @@ const customer = createSlice({
       })
       .addMatcher((action) => [loadMerchant.fulfilled.type, changeMerchant.fulfilled.type].includes(action.type), (state, { payload, meta }) => {
         if (state.merchantRequest !== meta.requestId) return
-        state.merchant = payload
+        state.merchant = { ...payload, salesRevision: meta.requestId }
         state.merchantStatus = 'ready'
       })
-      .addMatcher((action) => [loadCatalog.rejected.type, saveFavorite.rejected.type, enrollMerchant.rejected.type, loadMerchant.rejected.type, changeMerchant.rejected.type].includes(action.type) && action.payload?.status === 401,
+      .addMatcher((action) => [loadCatalog.rejected.type, saveFavorite.rejected.type, loadMerchant.rejected.type, changeMerchant.rejected.type].includes(action.type) && action.payload?.status === 401,
         () => ({ ...initialState, session: 'ready' }))
   },
 })

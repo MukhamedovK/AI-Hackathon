@@ -26,7 +26,10 @@ export function dateLabel(value, { month = 'short', year, hour } = {}) {
 export function latestOffers(db) {
   const merchants = new Set(db.merchants.filter(({ active }) => active).map(({ id }) => id))
   const products = new Set(db.products.filter(({ active }) => active).map(({ id }) => id))
-  return [...offerHistories([...db.observations, ...db.currentOffers]).values()].map((history) => history.at(-1))
+  const listingSellers = new Map(db.products.filter(({ linked }) => linked).map(({ id, merchantId }) => [id, merchantId]))
+  // The API omits out-of-stock listings from currentOffers. Keep imported prices for independently tracked sellers.
+  const monitored = db.observations.filter(({ productId, merchantId }) => listingSellers.get(productId) !== merchantId)
+  return [...offerHistories([...monitored, ...db.currentOffers]).values()].map((history) => history.at(-1))
     .filter(({ merchantId, productId }) => merchants.has(merchantId) && products.has(productId))
     .sort((a, b) => b.date.localeCompare(a.date) || a.productId.localeCompare(b.productId))
 }

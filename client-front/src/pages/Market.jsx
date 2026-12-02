@@ -1,8 +1,9 @@
+import { ScrollBatch } from '../components/ScrollBatch.jsx'
 import { useEffect, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { Link, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Bookmark, Carrot, Clock3, MapPin, Milk, Package, Search, Star, Store, Wheat } from 'lucide-react'
-import { dateText, matchesRegion, money, number, regionOptions, searchText, selectedRegion, unit } from '../data/catalog.js'
+import { dateText, distanceKm, matchesRegion, money, number, searchText, selectedRegion, unit } from '../data/catalog.js'
 import { loadRecommendations, recordProductOpen, saveFavorite } from '../store.js'
 
 const categoryIcons = { produce: Carrot, staples: Package, dairy: Milk, bakery: Wheat }
@@ -15,29 +16,33 @@ function ProductIcon({ categoryId }) {
 function SaveButton({ product, large }) {
   const dispatch = useDispatch()
   const { user, favoriteBusy } = useSelector((state) => state.customer)
-  const chosen = user.favoriteIds.includes(product.id)
+  const savedIds = product.listingIds.filter((id) => user.favoriteIds.includes(id))
+  const chosen = savedIds.length > 0
   return <button type="button" aria-pressed={chosen}
     aria-label={`${product.name} — ${chosen ? 'saralanganlardan olib tashlash' : 'saralanganlarga qo‘shish'}`}
     className={large ? 'btn btn-outline save-detail' : 'save-icon'}
     disabled={favoriteBusy}
-    onClick={() => dispatch(saveFavorite({ productId: product.id, saved: !chosen }))}>
+    onClick={() => dispatch(saveFavorite({ productId: product.id, savedIds, saved: !chosen }))}>
     <Bookmark size={19} fill={chosen ? 'currentColor' : 'none'} />
     {large && (chosen ? 'Saralangan' : 'Saralash')}
   </button>
 }
 
-function ProductCards({ items, region = '' }) {
-  return <ul className="product-grid">{items.map((product) => <li className="product-card" key={product.id}>
+function ProductCards({ items, showDistance = false, remote }) {
+  return <ul className="product-grid"><ScrollBatch items={items} remote={remote}>{(product) => <li className="product-card" key={product.id}>
     <div className="product-card-top"><ProductIcon categoryId={product.categoryId} /><SaveButton product={product} /></div>
     <p className="product-category">{product.category}</p>
-    <h3><Link className="product-card-link" to={`/mahsulot/${encodeURIComponent(product.id)}${region ? `?hudud=${encodeURIComponent(region)}` : ''}`}>{product.name}</Link></h3>
+    <h3><Link className="product-card-link" to={`/mahsulot/${encodeURIComponent(product.id)}`}>{product.name}</Link></h3>
     <div className="product-card-bottom">
       {product.offers.length ? <>
         <span><strong>{money(product.offers[0].unitPrice)}</strong><small>dan / 1 {unit(product.unit)}</small></span>
-        <span className="shop-count"><Store size={14} />{product.offers.length} ta sotuvchi</span>
+        <span className="shop-count"><Store size={14} />{product.offerCount ?? product.offers.length} ta taklif</span>
       </> : <span className="muted">Takliflar hali yo‘q</span>}
     </div>
-  </li>)}</ul>
+    {showDistance && product.nearest && <p className="muted text-sm">
+      {number(product.nearest.km, 1)} km · {product.nearest.branch.name}
+    </p>}
+  </li>}</ScrollBatch></ul>
 }
 
 function Empty({ children, action }) {
@@ -54,7 +59,10 @@ function RegionSelect({ label, regions, region, onChange }) {
 
 export function Market() {
   const [query, setQuery] = useSearchParams()
-  const { catalog, items, user } = useOutletContext()
+
+  const [locating, setLocating] = useState(false)
+  const [locationError, setLocationError] = useState('')
+  const { catalog, items, user, location, setLocation, remote } = useOutletContext()
   const dispatch = useDispatch()
   const recommendations = useSelector((state) => state.customer.recommendations)
   const isCustomer = user.role === 'customer'
@@ -63,15 +71,48 @@ export function Market() {
   }, [dispatch, isCustomer])
   const categoryId = query.get('toifa') ?? ''
   const text = query.get('q') ?? ''
-  const regions = regionOptions(catalog)
+  const regions = catalog.areas
   const region = selectedRegion(regions, query.get('hudud') ?? '')
+  const order = query.get('tartib') ?? ''
   const filtered = items
     .filter((item) => (!categoryId || item.categoryId === categoryId) && searchText(`${item.name} ${item.category}`).includes(searchText(text)))
     .map((item) => region ? { ...item, offers: item.offers.filter(({ merchant }) => matchesRegion(merchant, region)) } : item)
     .filter((item) => !region || item.offers.length)
-  const allSellers = new Set(items.flatMap((item) => item.offers.map(({ merchantId }) => merchantId))).size
-  const byId = new Map(items.map((item) => [item.id, item]))
-  const recommended = recommendations.map(({ productId }) => byId.get(productId)).filter((item) => item?.offers.length)
+    .map((item) => {
+      if (order !== 'nearest' || !location) return item
+      let nearest = null
+      for (const { branch } of item.offers) {
+        const km = distanceKm(location, branch?.coordinates)
+        if (km !== null && (!nearest || km < nearest.km)) nearest = { km, branch }
+      }
+      return { ...item, nearest }
+    })
+  if (order === 'cheapest') {
+    filtered.sort((a, b) => (a.offers[0]?.unitPrice ?? Infinity) - (b.offers[0]?.unitPrice ?? Infinity))
+  } else if (order === 'nearest' && location) {
+    filtered.sort((a, b) => (a.nearest?.km ?? Infinity) - (b.nearest?.km ?? Infinity))
+  } else if (!order && !categoryId && !text && !region) {
+    const ranks = new Map(recommendations.map(({ productId }, index) => [productId, index]))
+    const rank = (item) => Math.min(...item.listingIds.map((id) => ranks.get(id) ?? Infinity))
+    filtered.sort((a, b) => rank(a) - rank(b))
+  }
+  const allSellers = new Set(items.flatMap((item) => item.offers.map(({ merchant }) => merchant.companyId ?? merchant.id))).size
+
+  function locate() {
+    if (!navigator.geolocation) {
+      setLocationError('Brauzer joylashuvni aniqlash imkonini bermaydi.')
+      return
+    }
+    setLocating(true)
+    setLocationError('')
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      setLocation({ latitude: coords.latitude, longitude: coords.longitude })
+      setLocating(false)
+    }, ({ code }) => {
+      setLocating(false)
+      setLocationError(code === 1 ? 'Joylashuvga ruxsat berilmadi.' : 'Joylashuv aniqlanmadi.')
+    }, { timeout: 10000 })
+  }
 
   function filter(key, value) {
     const next = new URLSearchParams(query)
@@ -94,23 +135,35 @@ export function Market() {
         <div><dt>Sotuvchilar</dt><dd>{allSellers}</dd></div>
       </dl>
     </section>
-    {isCustomer && !categoryId && !text && !region && recommended.length > 0 &&
-      <section className="market-results" aria-labelledby="recommendation-heading">
-        <div className="results-header"><h2 id="recommendation-heading">Ko‘p ko‘rilgan mahsulotlar</h2></div>
-        <ProductCards items={recommended} />
-      </section>}
     <section className="market-results">
-      <div className="results-header"><div><h2>Mahsulotlar</h2><p>{filtered.length} ta natija</p></div>
+      <div className="results-header"><div><h2>Mahsulotlar</h2><p>{catalog.total ?? filtered.length} ta natija</p></div>
         <label className="region-filter"><MapPin size={17} aria-hidden="true" />
           <RegionSelect label="Hudud bo‘yicha filtrlash" regions={regions} region={region} onChange={(value) => filter('hudud', value)} />
         </label>
+      </div>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <select className="select" aria-label="Mahsulotlarni tartiblash" value={order} onChange={(event) => {
+          const value = event.target.value
+          filter('tartib', value)
+          if (value === 'nearest' && !location && !locating) locate()
+        }}>
+          <option value="">Tavsiya etilgan</option>
+          <option value="cheapest">Eng arzon avval</option>
+          <option value="nearest">Eng yaqin avval</option>
+        </select>
+        {order === 'nearest' && !location && <button className="btn btn-outline" disabled={locating} onClick={locate}>
+          {locating ? 'Joylashuv aniqlanmoqda…' : 'Joylashuvimni topish'}
+        </button>}
+        {order === 'nearest' && locationError && <p className="form-error" role="alert">{locationError}</p>}
+        {order === 'nearest' && location && !filtered.some(({ nearest }) => nearest) &&
+          <p className="muted" role="status">Bu takliflar uchun filial koordinatalari mavjud emas.</p>}
       </div>
       <div className="category-filter" role="group" aria-label="Mahsulot toifalari">
         <button type="button" aria-pressed={!categoryId} onClick={() => filter('toifa', '')}>Barchasi</button>
         {catalog.categories.map(({ id, name }) =>
           <button type="button" aria-pressed={categoryId === id} onClick={() => filter('toifa', id)} key={id}>{name}</button>)}
       </div>
-      {filtered.length ? <ProductCards items={filtered} region={region?.code} /> : <Empty action={<button className="btn btn-primary btn-sm" onClick={() => setQuery({})}>Filtrlarni tozalash</button>}>
+      {filtered.length ? <ProductCards items={filtered} showDistance={order === 'nearest'} remote={remote} /> : <Empty action={<button className="btn btn-primary btn-sm" onClick={() => setQuery({})}>Filtrlarni tozalash</button>}>
         Qidiruvga mos mahsulot topilmadi.
       </Empty>}
     </section>
@@ -118,22 +171,23 @@ export function Market() {
 }
 
 export function Saved() {
-  const { items, user } = useOutletContext()
-  const saved = items.filter((item) => user.favoriteIds.includes(item.id))
+  const { items, user, remote } = useOutletContext()
+  const saved = items.filter((item) => item.listingIds.some((id) => user.favoriteIds.includes(id)))
   return <>
     <div className="page-heading"><h1>Saralangan mahsulotlar</h1><p>{saved.length} ta mahsulot saqlangan.</p></div>
-    {saved.length ? <ProductCards items={saved} /> : <Empty action={<Link to="/" className="btn btn-primary">Mahsulotlarni ko‘rish</Link>}>
+    {saved.length ? <ProductCards items={saved} remote={remote} /> : <Empty action={<Link to="/" className="btn btn-primary">Mahsulotlarni ko‘rish</Link>}>
       Keyinroq narxini tekshirmoqchi bo‘lgan mahsulotlarni saqlang.
     </Empty>}
   </>
 }
 
-function OfferList({ offers, product }) {
+function OfferList({ offers, product, remote }) {
   if (!offers.length) return <Empty>Tanlangan hududda narxlar topilmadi.</Empty>
-  return <ul className="offers">{offers.map((offer, index) => <li key={offer.id}>
+  return <ul className="offers"><ScrollBatch items={offers} remote={remote}>{(offer, index) => <li key={offer.id}>
     <div className="offer-shop">
       <span className="offer-icon"><Store size={20} /></span>
       <div><strong>{offer.merchant.name}</strong><p>{offer.merchant.type} · {offer.merchant.region}</p>
+        {offer.branch && <p>{offer.branch.name} · {offer.branch.address}</p>}
         <span className="offer-meta"><Clock3 size={14} /> {dateText(offer.date)}
           {offer.merchant.rating !== null && <><Star size={14} /> {number(offer.merchant.rating, 1)} / 5</>}
         </span>
@@ -144,25 +198,23 @@ function OfferList({ offers, product }) {
       <strong>{money(offer.unitPrice)}</strong><small>1 {unit(product.unit)} uchun</small>
       <small>{number(offer.quantity, 3)} {unit(product.unit)}: {money(offer.price)}</small>
     </div>
-  </li>)}</ul>
+  </li>}</ScrollBatch></ul>
 }
 
 export function Product() {
-  const { catalog, items } = useOutletContext()
+  const { catalog, items, remote } = useOutletContext()
   const { productId } = useParams()
   const [query, setQuery] = useSearchParams()
-  const [showAll, setShowAll] = useState(false)
   const dispatch = useDispatch()
-  const product = items.find(({ id }) => id === productId)
+  const product = items.find(({ listingIds }) => listingIds.includes(productId))
   const viewedId = product?.id
   useEffect(() => {
     if (viewedId) dispatch(recordProductOpen(viewedId))
   }, [dispatch, viewedId])
   if (!product) return <Empty action={<Link to="/" className="btn btn-primary">Bozorga qaytish</Link>}>Mahsulot topilmadi.</Empty>
-  const regions = regionOptions(catalog, product.offers.map(({ merchant }) => merchant))
+  const regions = catalog.areas
   const region = selectedRegion(regions, query.get('hudud') ?? '')
   const offers = product.offers.filter(({ merchant }) => matchesRegion(merchant, region))
-  const history = product.history.filter(({ merchant }) => matchesRegion(merchant, region))
 
   return <>
     <Link className="back-link" to="/"><ArrowLeft size={16} /> Barcha mahsulotlar</Link>
@@ -173,22 +225,14 @@ export function Product() {
       </div>
       <SaveButton product={product} large />
     </section>
-    <div className="product-detail-grid">
+    <div>
       <section className="panel">
         <div className="panel-heading">
-          <div><h2>Joriy takliflar</h2><p>{offers.length} ta sotuvchi</p></div>
+          <div><h2>Joriy takliflar</h2><p>{catalog.total ?? offers.length} ta taklif</p></div>
           <RegionSelect label="Takliflar hududi" regions={regions} region={region}
             onChange={(value) => setQuery(value ? { hudud: value } : {}, { replace: true })} />
         </div>
-        <OfferList offers={offers} product={product} />
-      </section>
-      <section className="panel">
-        <div className="panel-heading"><div><h2>Narxlar tarixi</h2><p>1 {unit(product.unit)} uchun qayd etilgan narxlar</p></div></div>
-        {history.length ? <div className="overflow-x-auto"><table className="table price-history">
-          <thead><tr><th>Sana</th><th>Sotuvchi</th><th>Narx</th></tr></thead>
-          <tbody>{history.slice(0, showAll ? history.length : 8).map((entry) => <tr key={entry.id}><td>{dateText(entry.date)}</td><td>{entry.merchant.name}<small>{entry.source === 'Merchant listing' ? 'Sotuvchi e’loni' : entry.source}</small></td><td>{money(entry.unitPrice)}</td></tr>)}</tbody>
-        </table></div> : <p className="muted px-5 pb-5">Narxlar tarixi hali mavjud emas.</p>}
-        {history.length > 8 && <button className="btn btn-ghost show-history" onClick={() => setShowAll(!showAll)}>{showAll ? 'Qisqartirish' : 'Barcha yozuvlarni ko‘rsatish'}</button>}
+        <OfferList offers={offers} product={product} remote={remote} />
       </section>
     </div>
   </>

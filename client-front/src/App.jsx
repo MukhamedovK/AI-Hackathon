@@ -1,19 +1,19 @@
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
-import { Bookmark, CircleUserRound, Database, Store } from 'lucide-react'
+import { Bookmark, CircleUserRound, Store } from 'lucide-react'
 import { Brand } from './components/Brand.jsx'
 import { catalogIndex } from './data/catalog.js'
-import { mode } from './data/repository.js'
-import { loadCatalog, restoreSession } from './store.js'
+import { restoreSession } from './store.js'
+import { messageFor, repository } from './data/repository.js'
 import { AccountAccess } from './pages/AccountAccess.jsx'
 import { Market, Product, Saved } from './pages/Market.jsx'
 import { Profile } from './pages/Profile.jsx'
-import { MerchantEnrollment, MerchantLayout, MerchantOperations } from './pages/merchant/Workspace.jsx'
+import { MerchantOperations } from './pages/merchant/Workspace.jsx'
 import { CompanyApplication, CompanyMerchantLayout, CompanyOverview, CompanyWorkspace } from './pages/merchant/CompanyWorkspace.jsx'
 import { CompanyStart } from './pages/merchant/CompanyStart.jsx'
 import { MerchantCatalog } from './pages/merchant/MerchantCatalog.jsx'
-import { MerchantOverview, MerchantProducts, MerchantBranches, MerchantSales } from './pages/merchant/Pages.jsx'
+import { MerchantBranches, MerchantSales } from './pages/merchant/Pages.jsx'
 
 function StatusScreen({ error, retry }) {
   return <main className="status-screen">
@@ -26,12 +26,55 @@ function StatusScreen({ error, retry }) {
 function ShopLayout({ user }) {
   const dispatch = useDispatch()
   const location = useLocation()
-  const { catalog, catalogStatus, catalogError, favoriteError } = useSelector((state) => state.customer)
+  const { favoriteError } = useSelector((state) => state.customer)
+  const [position, setPosition] = useState(null)
+  const [page, setPage] = useState(null)
+  const [request, setRequest] = useState({ key: '', offset: 0, attempt: 0 })
+  const { pathname, search } = location
+  const params = useMemo(() => {
+    const query = new URLSearchParams(search)
+    const sort = query.get('tartib')
+    return {
+      limit: 20, q: query.get('q'), category: query.get('toifa'), area: query.get('hudud'), sort,
+      productId: pathname.startsWith('/mahsulot/') ? pathname.slice('/mahsulot/'.length) : undefined,
+      saved: pathname === '/saralanganlar' ? true : undefined,
+      lat: sort === 'nearest' ? position?.latitude.toFixed(3) : undefined,
+      lng: sort === 'nearest' ? position?.longitude.toFixed(3) : undefined,
+    }
+  }, [pathname, search, position])
+  const key = JSON.stringify(params)
+  const offset = request.key === key ? request.offset : 0
+  const busy = page?.key !== key || page?.offset !== offset || page?.attempt !== request.attempt
+  const catalog = page?.catalog
   const items = useMemo(() => catalog ? catalogIndex(catalog) : [], [catalog])
 
+  const load = useCallback(() => {
+    if (!busy && page?.catalog?.nextOffset != null) setRequest({ key, offset: page.catalog.nextOffset, attempt: 0 })
+  }, [key, page, busy])
   useEffect(() => {
-    if (catalogStatus === 'idle') dispatch(loadCatalog())
-  }, [dispatch, catalogStatus])
+    if (pathname === '/profil') return
+    const controller = new AbortController()
+    repository.catalog({ ...params, offset }, controller.signal).then((result) => {
+      if (controller.signal.aborted) return
+      setPage((previous) => {
+        if (!offset || previous?.key !== key || !previous.catalog) return { key, offset, attempt: request.attempt, catalog: result }
+        const catalog = { ...result }
+        for (const field of ['products', 'currentOffers', 'merchants']) {
+          catalog[field] = [...new Map([...previous.catalog[field], ...result[field]].map((item) => [item.id, item])).values()]
+        }
+        return { key, offset, attempt: request.attempt, catalog }
+      })
+    }).catch((error) => {
+      if (controller.signal.aborted) return
+      if (error.response?.status === 401) {
+        messageFor(error)
+        dispatch(restoreSession())
+      }
+      setPage((previous) => ({ key, offset, attempt: request.attempt,
+        catalog: previous?.key === key ? previous.catalog : null, error: messageFor(error) }))
+    })
+    return () => controller.abort()
+  }, [dispatch, params, key, offset, pathname, request.attempt])
 
   return <div className="shop">
     <header className="site-header">
@@ -46,15 +89,15 @@ function ShopLayout({ user }) {
     </header>
     <main className="shop-content">
       {favoriteError && <p className="form-error mb-4" role="alert">{favoriteError}</p>}
-      {catalog || location.pathname === '/profil'
-        ? <Outlet context={{ user, catalog, items }} />
-        : catalogStatus === 'error'
-          ? <div className="empty-panel"><p role="alert">{catalogError}</p><button className="btn btn-primary" onClick={() => dispatch(loadCatalog())}>Qayta urinish</button></div>
-          : <div className="empty-panel" role="status">Mahsulotlar yuklanmoqda…</div>}
+      {page?.key === key && page.error && <div className="empty-panel"><p role="alert">{page.error}</p>
+        <button className="btn btn-primary" onClick={() => setRequest({ key, offset, attempt: request.attempt + 1 })}>Qayta urinish</button></div>}
+      {catalog || pathname === '/profil'
+        ? <Outlet context={{ user, catalog, items, location: position, setLocation: setPosition,
+          remote: { hasMore: page?.key === key && !page.error && catalog?.nextOffset != null, busy, load } }} />
+        : busy && <div className="empty-panel" role="status">Mahsulotlar yuklanmoqda…</div>}
     </main>
     <footer className="site-footer">
       <span>MarketWatch · Bozor narxlari</span>
-      {mode === 'local' && <span><Database size={15} /> Narxlar namuna ma’lumotlari asosida</span>}
     </footer>
   </div>
 }
@@ -72,8 +115,8 @@ export default function App() {
   if (session === 'error') return <StatusScreen error={authError} retry={() => dispatch(restoreSession())} />
   const guestState = { from: location.pathname + location.search }
   const from = location.state?.from
-  const pending = mode === 'api' && ['pending', 'pending_creation'].includes(user?.companyStatus)
-  const activeMerchant = user?.role === 'merchant' && (mode === 'local' || user.companyStatus === 'active')
+  const pending = ['pending', 'pending_creation'].includes(user?.companyStatus)
+  const activeMerchant = user?.role === 'merchant' && user.companyStatus === 'active'
   const guardCompany = (page) => {
     if (pending || activeMerchant) return <Navigate replace to="/sotuvchi" />
     if (user) return page
@@ -81,33 +124,23 @@ export default function App() {
   }
   const destination = pending || user?.role === 'merchant' ? '/sotuvchi'
     : typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/'
-  const merchantHome = mode === 'api'
-    ? <CompanyMerchantLayout user={user} />
-    : <MerchantLayout user={user} />
 
   return <Routes>
     <Route path="/kirish" element={user ? <Navigate replace to={destination} /> : <AccountAccess key="login" />} />
     <Route path="/royxatdan-otish" element={user ? <Navigate replace to={destination} /> : <AccountAccess key="register" isRegistration />} />
     <Route path="/sotuvchi/ulanish" element={guardCompany(<CompanyStart rejected={user?.companyStatus === 'rejected'} />)} />
-    <Route path="/sotuvchi/ulanish/ochish" element={guardCompany(mode === 'api'
-      ? <CompanyApplication key="create" choice="create" />
-      : <MerchantEnrollment />)} />
-    <Route path="/sotuvchi/ulanish/qoshilish" element={guardCompany(mode === 'api'
-      ? <CompanyApplication key="join" choice="join" />
-      : <CompanyStart requiresApi />)} />
+    <Route path="/sotuvchi/ulanish/ochish" element={guardCompany(<CompanyApplication key="create" choice="create" />)} />
+    <Route path="/sotuvchi/ulanish/qoshilish" element={guardCompany(<CompanyApplication key="join" choice="join" />)} />
     <Route path="/sotuvchi" element={user
-      ? activeMerchant ? merchantHome
+      ? activeMerchant ? <CompanyMerchantLayout user={user} />
         : pending ? <CompanyWorkspace user={user} /> : <Navigate replace to="/sotuvchi/ulanish" />
       : <Navigate replace to="/kirish" state={guestState} />}>
-      <Route index element={mode === 'api' ? <CompanyOverview /> : <MerchantOverview />} />
-      <Route path="mahsulotlar" element={mode === 'api' ? <MerchantCatalog /> : <MerchantProducts />} />
-      {mode === 'api' ? <Route element={<MerchantOperations />}>
+      <Route index element={<CompanyOverview />} />
+      <Route path="mahsulotlar" element={<MerchantCatalog />} />
+      <Route element={<MerchantOperations />}>
         <Route path="filiallar" element={<MerchantBranches />} />
         <Route path="sotuvlar" element={<MerchantSales />} />
-      </Route> : <>
-        <Route path="filiallar" element={<MerchantBranches />} />
-        <Route path="sotuvlar" element={<MerchantSales />} />
-      </>}
+      </Route>
     </Route>
     <Route element={user ? <ShopLayout user={user} /> : <Navigate replace to="/kirish" state={guestState} />}>
       <Route index element={<Market />} />

@@ -1,9 +1,11 @@
+import { ScrollBatch } from '../components/ScrollBatch.jsx'
+import { useFeed } from '../data/useFeed.js'
 import { useState } from 'react'
 import { useDispatch } from 'react-redux'
 import { Edit3, Plus, Search, Star } from 'lucide-react'
 import { commitChange } from '../store.js'
 import { displayName, regionLabel, tenth, typeLabel, unitLabel } from '../data/uzbek.js'
-import { merchantTypes, normalizeName, units } from '../data/market.js'
+import { merchantTypes, units } from '../data/market.js'
 import { Editor, Empty, PageTitle, PanelTitle, Status } from '../components/Common.jsx'
 
 const editorTitles = {
@@ -71,15 +73,15 @@ export function Merchants({ db }) {
   const [search, setSearch] = useState('')
   const [type, setType] = useState('')
   const [editor, setEditor] = useState(null)
-  const items = db.merchants.filter((row) => (!type || type === row.type)
-    && normalizeName(`${displayName(row)} ${row.name} ${regionLabel(row.region)} ${row.region}`).includes(normalizeName(search)))
+  const feed = useFeed({ kind: 'merchants', q: search, type }, db)
+  const items = feed.rows
 
   return <>
     <PageTitle title="Sotuvchilar" help="Savdo tarmoqlari, bozorlar va mustaqil do‘konlarni boshqaring.">
       <button className="btn btn-primary" onClick={() => setEditor({})}><Plus size={18} /> Sotuvchi qo‘shish</button>
     </PageTitle>
     <section className="surface">
-      <PanelTitle title="Sotuvchilar ro‘yxati" help={`${items.length} ta mos savdo nuqtasi`} />
+      <PanelTitle title="Sotuvchilar ro‘yxati" help={`${feed.total} ta mos savdo nuqtasi`} />
       <div className="filter-bar">
         <label className="input search-field"><Search size={17} /><input aria-label="Sotuvchilarni qidirish" placeholder="Nom yoki hudud bo‘yicha qidirish" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
         <select className="select" aria-label="Sotuvchi turi bo‘yicha filtrlash" value={type} onChange={(event) => setType(event.target.value)}>
@@ -88,12 +90,12 @@ export function Merchants({ db }) {
       </div>
       {items.length ? <div className="table-scroll"><table className="table market-table">
         <thead><tr><th>Sotuvchi</th><th>Turi</th><th>Hudud</th><th>Reyting</th><th>Holat</th><th><span className="sr-only">Amallar</span></th></tr></thead>
-        <tbody>{items.map((item) => <tr key={item.id}>
+        <tbody><ScrollBatch items={items} as="tr" columns={6} remote={feed.remote}>{(item) => <tr key={item.id}>
           <td className="font-semibold">{displayName(item)}</td><td>{typeLabel(item.type)}</td><td>{regionLabel(item.region)}</td>
           <td>{item.rating === null ? 'Baholanmagan' : <span className="rating-label"><Star size={15} />{tenth.format(item.rating)} / 5</span>}</td>
           <td><Status>{item.active ? 'Active' : 'Archived'}</Status></td>
           <td><button className="btn btn-sm btn-ghost" onClick={() => setEditor({ item })} aria-label={`${displayName(item)} — tahrirlash`}><Edit3 size={16} /></button></td>
-        </tr>)}</tbody>
+        </tr>}</ScrollBatch></tbody>
       </table></div> : <Empty>Filtrlarga mos sotuvchilar topilmadi.</Empty>}
     </section>
     {editor && <DirectoryEditor item={editor.item} action="merchant" close={() => setEditor(null)} />}
@@ -104,15 +106,16 @@ export function Catalog({ db }) {
   const [search, setSearch] = useState('')
   const [categoryId, setCategoryId] = useState('')
   const [editor, setEditor] = useState(null)
-  const items = db.products.filter((row) => (!categoryId || row.categoryId === categoryId)
-    && normalizeName(`${displayName(row)} ${row.name}`).includes(normalizeName(search)))
+  const feed = useFeed({ kind: 'products', q: search, category: categoryId }, db)
+  const categories = useFeed({ kind: 'categories' }, db)
+  const items = feed.rows
   return <>
     <PageTitle title="Katalog" help="Narxlar importida ishlatiladigan mahsulotlar va taqqoslash birliklarini boshqaring.">
       <button className="btn btn-primary" onClick={() => setEditor({ action: 'product' })} disabled={!db.categories.length}><Plus size={18} /> Mahsulot qo‘shish</button>
     </PageTitle>
     <div className="catalog-grid">
       <section className="surface min-w-0">
-        <PanelTitle title="Mahsulotlar" help={`${items.length} ta mos mahsulot`} />
+        <PanelTitle title="Mahsulotlar" help={`${feed.total} ta mos mahsulot`} />
         <div className="filter-bar">
           <label className="input search-field"><Search size={17} /><input aria-label="Mahsulotlarni qidirish" placeholder="Mahsulot nomini qidirish" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
           <select className="select" aria-label="Toifa bo‘yicha filtrlash" value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
@@ -122,19 +125,19 @@ export function Catalog({ db }) {
         </div>
         {items.length ? <div className="table-scroll"><table className="table market-table">
           <thead><tr><th>Mahsulot</th><th>Toifa</th><th>Birlik</th><th>Holat</th><th><span className="sr-only">Amallar</span></th></tr></thead>
-          <tbody>{items.map((item) => <tr key={item.id}>
+          <tbody><ScrollBatch items={items} as="tr" columns={5} remote={feed.remote}>{(item) => <tr key={item.id}>
             <td className="font-semibold">{displayName(item)}</td><td>{displayName(db.categories.find(({ id }) => id === item.categoryId))}</td><td>{unitLabel(item.unit)}</td>
             <td><Status>{item.active ? 'Active' : 'Archived'}</Status></td>
             <td><button className="btn btn-sm btn-ghost" onClick={() => setEditor({ item, action: 'product' })} aria-label={`${displayName(item)} — tahrirlash`}><Edit3 size={16} /></button></td>
-          </tr>)}</tbody>
+          </tr>}</ScrollBatch></tbody>
         </table></div> : <Empty>Filtrlarga mos mahsulotlar topilmadi.</Empty>}
       </section>
       <section className="surface self-start">
         <PanelTitle title="Toifalar"><button className="btn btn-sm action-secondary" onClick={() => setEditor({ action: 'category' })}><Plus size={16} /> Toifa qo‘shish</button></PanelTitle>
-        {db.categories.length ? <ul className="category-list">{db.categories.map((item) => <li key={item.id}>
+        {categories.rows.length ? <ul className="category-list"><ScrollBatch items={categories.rows} remote={categories.remote}>{(item) => <li key={item.id}>
           <span><strong>{displayName(item)}</strong><small>{db.products.filter((row) => row.categoryId === item.id).length} ta mahsulot</small></span>
           <button aria-label={`${displayName(item)} — tahrirlash`} className="btn btn-sm btn-ghost" onClick={() => setEditor({ item, action: 'category' })}><Edit3 size={16} /></button>
-        </li>)}</ul> : <Empty>Boshlash uchun toifa qo‘shing.</Empty>}
+        </li>}</ScrollBatch></ul> : <Empty>Boshlash uchun toifa qo‘shing.</Empty>}
       </section>
     </div>
     {editor && <DirectoryEditor item={editor.item} action={editor.action} categories={db.categories} close={() => setEditor(null)} />}

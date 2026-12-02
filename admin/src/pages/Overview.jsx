@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Activity, ArrowUpRight, Bell, Boxes, CalendarDays, Store, UploadCloud } from 'lucide-react'
 import { displayName, tenth } from '../data/uzbek.js'
-import { chartSeries, dateLabel, detectAlerts, latestOffers, money } from '../data/market.js'
+import { chartSeries, dateLabel, money } from '../data/market.js'
+import { useFeed } from '../data/useFeed.js'
 import { Empty, ExportPrices, OffersTable, PageTitle, PanelTitle } from '../components/Common.jsx'
 import { PriceChart } from '../components/PriceChart.jsx'
 
@@ -11,14 +12,18 @@ export function Overview({ db }) {
   const [selection, setSelection] = useState('')
   const selected = products.find(({ id }) => id === selection) ?? products[0]
   const [range, setRange] = useState(30)
-  const offers = latestOffers(db)
-  const latest = offers[0]?.date
-  const alerts = detectAlerts(db).filter(({ status }) => status !== 'Closed')
+  const offerFeed = useFeed({ kind: 'offers' }, db)
+  const history = useFeed({ kind: 'history' }, db)
+  const alertFeed = useFeed({ kind: 'alerts', open: '1' }, db)
+  const chart = useFeed(selected ? { kind: 'chart', product: selected.id } : null, db)
+  const offers = offerFeed.rows
+  const latest = history.rows[0]?.date
+  const alerts = alertFeed.rows
   const counts = [
     { title: 'Faol sotuvchilar', value: db.merchants.filter(({ active }) => active).length, detail: `${db.merchants.length} ta ro‘yxatdan o‘tgan savdo nuqtasi`, icon: Store, tone: 'indigo' },
     { title: 'Kuzatilayotgan mahsulotlar', value: products.length, detail: `${db.categories.length} ta toifada`, icon: Boxes, tone: 'blue' },
-    { title: 'Narx kuzatuvlari', value: db.observations.length, detail: `${offers.length} ta amaldagi taklif`, icon: Activity, tone: 'green' },
-    { title: 'Tekshiriladigan ogohlantirishlar', value: alerts.length, detail: 'Ochiq yoki tekshirilmoqda', icon: Bell, tone: 'amber' },
+    { title: 'Narx kuzatuvlari', value: history.total, detail: `${offerFeed.total} ta amaldagi taklif`, icon: Activity, tone: 'green' },
+    { title: 'Tekshiriladigan ogohlantirishlar', value: alertFeed.total, detail: 'Ochiq yoki tekshirilmoqda', icon: Bell, tone: 'amber' },
   ]
 
   return <>
@@ -48,7 +53,7 @@ export function Overview({ db }) {
             </select>
           </div>
         </PanelTitle>
-        <div className="chart-wrap"><PriceChart series={selected ? chartSeries(db, selected.id, range) : []} unit={selected?.unit} /></div>
+        <div className="chart-wrap"><PriceChart series={selected ? chartSeries({ ...db, observations: chart.rows }, selected.id, range) : []} unit={selected?.unit} /></div>
       </section>
       <section className="surface watchlist">
         <PanelTitle title="Kuzatuv ro‘yxati" help="Tekshirilishi kerak bo‘lgan so‘nggi narx oshishlari." />

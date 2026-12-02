@@ -49,7 +49,6 @@ a, button, input, select { -webkit-tap-highlight-color: transparent; }
 .access-benefits li > span { align-self: center; display: grid; place-items: center; flex: none; width: 2.6rem; height: 2.6rem; border-radius: .65rem; background: #f1fff21c; color: #ddf6e6; }
 .access-benefits strong, .access-benefits small { display: block; }
 .access-benefits small { color: #bcd8ca; margin-top: .15rem; font-size: .86rem; }
-.access-demo { display: inline-flex; align-items: center; gap: .45rem; color: #cbe5d6; font-size: .89rem; }
 .access-main { display: grid; align-items: center; justify-items: center; padding: clamp(1.2rem, 5vw, 3.5rem); background: #f9fbf8; }
 .access-card { width: min(100%, 28rem); }
 .mobile-brand { display: none; }
@@ -67,7 +66,6 @@ a, button, input, select { -webkit-tap-highlight-color: transparent; }
 .auth-submit { min-height: 2.9rem; margin-top: .25rem; }
 .access-switch { margin-top: 1.25rem; }
 .access-switch a, .profile-details a { color: #115f41; font-weight: 700; text-decoration: underline; text-underline-offset: .15em; }
-.local-note { margin-top: 1.05rem; padding-top: .92rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .88rem; }
 .form-error { background: #fdefed; color: #8e332c; border: 1px solid #f1d4cf; border-radius: .58rem; padding: .63rem .78rem; }
 .status-screen { min-height: 100svh; display: grid; align-content: center; justify-items: center; padding: 1rem; gap: 1rem; }
 

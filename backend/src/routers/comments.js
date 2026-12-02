@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { pagination } from '../pagination.js';
 import { z } from 'zod';
 import { HttpError, validate } from '../http.js';
 import { Comment } from '../models/comment.js';
@@ -25,8 +26,11 @@ export function createCommentRouter(authenticate) {
   router.get('/', async (req, res) => {
     const product = productId(req);
     if (!await Product.exists({ _id: product })) throw new HttpError(404, 'Product not found.');
-    const comments = await Comment.find({ product }).sort({ createdAt: -1, _id: -1 });
-    res.json({ comments });
+    const query = Comment.find({ product }).sort({ createdAt: -1, _id: -1 });
+    if (req.query.limit === undefined && req.query.offset === undefined) return res.json({ comments: await query });
+    const { limit, offset } = pagination(req.query);
+    const rows = await query.skip(offset).limit(limit + 1);
+    return res.json({ comments: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null });
   });
 
   router.post('/', validate(commentInput), async (req, res) => {

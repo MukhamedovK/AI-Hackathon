@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useDispatch } from 'react-redux'
 import { Link, useLocation } from 'react-router-dom'
-import { BadgeCheck, ChartColumnIncreasing, Eye, EyeOff, LockKeyhole, Phone, Store, Tags } from 'lucide-react'
+import { Eye, EyeOff, LockKeyhole, Phone, Store, Tags } from 'lucide-react'
 import { Brand } from '../components/Brand.jsx'
-import { companyError, mode, repository } from '../data/repository.js'
+import { companyError, repository } from '../data/repository.js'
 import { authenticate } from '../store.js'
 import { CompanyChoice } from './merchant/CompanyChoice.jsx'
 
@@ -15,12 +15,11 @@ export function AccountAccess({ isRegistration = false }) {
   const [error, setError] = useState('')
   const [registeredRole, setRegisteredRole] = useState('')
   const [role, setRole] = useState(location.state?.merchant ? 'merchant' : 'customer')
-  const apiRegistration = isRegistration && mode === 'api'
-  const merchantRegistration = apiRegistration && role === 'merchant'
+  const merchantRegistration = isRegistration && role === 'merchant'
 
   async function submit(event) {
     event.preventDefault()
-    if (apiRegistration && !event.currentTarget.reportValidity()) return
+    if (isRegistration && !event.currentTarget.reportValidity()) return
     const values = Object.fromEntries(new FormData(event.currentTarget))
     setError('')
     setBusy(true)
@@ -51,10 +50,8 @@ export function AccountAccess({ isRegistration = false }) {
         <ul className="access-benefits">
           <li><span><Store size={22} /></span><div><strong>Sotuvchilar bo‘yicha qidiruv</strong><small>Bozorlar, savdo tarmoqlari va mahalla do‘konlari</small></div></li>
           <li><span><Tags size={22} /></span><div><strong>Birlik narxi</strong><small>Qadoq hajmi turlicha bo‘lsa ham taqqoslang</small></div></li>
-          <li><span><ChartColumnIncreasing size={22} /></span><div><strong>Narxlar tarixi</strong><small>Narx qachon va qanday o‘zgarganini ko‘ring</small></div></li>
         </ul>
       </div>
-      {mode === 'local' && <span className="access-demo"><BadgeCheck size={16} /> Namoyish rejimi</span>}
     </aside>
     <section className="access-main">
       <div className="access-card">
@@ -67,7 +64,7 @@ export function AccountAccess({ isRegistration = false }) {
             ? <Link className="btn btn-primary" to="/kirish" state={{ from: '/sotuvchi' }}>Sotuvchi sifatida kirish</Link>
             : <p>Xaridor sifatida kirish uchun telefon tasdig‘i kerak.</p>}
         </div> : <form className="access-form" onSubmit={submit} noValidate>
-          {apiRegistration && <label className="field">Hisob turi
+          {isRegistration && <label className="field">Hisob turi
             <select className="select" name="role" value={role} onChange={(event) => setRole(event.target.value)}>
               <option value="customer">Xaridor</option>
               <option value="merchant">Sotuvchi</option>
@@ -102,7 +99,6 @@ export function AccountAccess({ isRegistration = false }) {
             {isRegistration ? 'Kirish' : 'Ro‘yxatdan o‘tish'}
           </Link>
         </p>
-        {mode === 'local' && <p className="local-note">Demo hisobi shu brauzerda saqlanadi. Sinov ma’lumotlaridan foydalaning.</p>}
       </div>
     </section>
   </main>

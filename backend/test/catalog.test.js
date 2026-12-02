@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import mongoose from 'mongoose';
 import { createApp } from '../src/app.js';
 import { Area } from '../src/models/area.js';
+import { Branch } from '../src/models/branch.js';
+import { BranchStock } from '../src/models/branch-stock.js';
 import { Category } from '../src/models/category.js';
 import { Comment } from '../src/models/comment.js';
 import { Company } from '../src/models/company.js';
@@ -39,7 +41,7 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
       await mongoose.disconnect();
     }
   });
-  await Promise.all([Area, Category, Comment, Company, MarketEntry, PriceObservation, Product, ProductOpen, Rating, RefreshSession, User]
+  await Promise.all([Area, Branch, BranchStock, Category, Comment, Company, MarketEntry, PriceObservation, Product, ProductOpen, Rating, RefreshSession, User]
     .map((Model) => Model.init()));
   assert.deepEqual(await seedAndLinkAreas(), { canonical: 14, linked: 0, unresolved: 0 });
   const server = createApp(config).listen(0, '127.0.0.1');
@@ -165,15 +167,26 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
   const cityArea = areaList.body.areas.find(({ code }) => code === 'tashkent-city');
   const provinceArea = areaList.body.areas.find(({ code }) => code === 'tashkent-region');
   assert.notEqual(cityArea._id, provinceArea._id);
+  const coordinates = { latitude: 41.3111, longitude: 69.2401 };
+  const branchBody = { name: 'City shop', area: cityArea._id, address: 'Market street', coordinates };
+  assert.equal((await request('POST', '/merchants/me/branches', {
+    token: owner, body: { ...branchBody, coordinates: undefined },
+  })).status, 400);
+  const branchResult = await request('POST', '/merchants/me/branches', { token: owner, body: branchBody });
+  assert.equal(branchResult.status, 201);
+  const branch = branchResult.body.branches[0];
+  assert.deepEqual(branch.coordinates, coordinates);
+  const setStock = (productId, token) => request('PUT', '/merchants/me/inventory', {
+    token, body: { branchId: branch.id, productId, quantity: 0 },
+  });
   const listing = {
     name: 'Apples',
     category: category._id,
     rating: rating._id,
     stock: 12,
-    image: 'https://example.test/apple.jpg',
     description: 'Local apples',
     price: 12000,
-    area: cityArea._id,
+    branch: branch.id,
   };
   const create = (body) => request('POST', '/products', { token: owner, body });
   const approvedWorker = (await request('GET', '/auth/me', { token: other })).body.user;
@@ -185,13 +198,16 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
   assert.equal((await create({ ...listing, stock: -1 })).status, 400);
   assert.equal((await create({ ...listing, image: 'file:///tmp/apple.jpg' })).status, 400);
   assert.equal((await create({ ...listing, category: String(new mongoose.Types.ObjectId()) })).status, 400);
-  assert.equal((await create({ ...listing, area: String(new mongoose.Types.ObjectId()) })).status, 400);
-  assert.equal((await create({ ...listing, area: undefined })).status, 400);
+  assert.equal((await create({ ...listing, area: cityArea._id })).status, 400);
+  assert.equal((await create({ ...listing, branch: String(new mongoose.Types.ObjectId()) })).status, 400);
+  assert.equal((await create({ ...listing, branch: undefined })).status, 400);
   assert.equal((await create({ ...listing, rating: foreignRating._id })).status, 400);
   const added = await create(listing);
   assert.equal(added.status, 201);
   const product = added.body.product;
-  assert.deepEqual(product.area, cityArea);
+  assert.equal(product.branch._id, branch.id);
+  assert.equal(product.area, undefined);
+  assert.equal((await BranchStock.findOne({ product: product._id, branch: branch.id })).quantityMilli, 12000);
   assert.equal(product.company, companyId);
   assert.deepEqual((await request('GET', companyPath, { token: owner })).body.company.products, [product._id]);
   const workerProduct = await request('POST', '/products', { token: other, body: { ...listing, rating: foreignRating._id } });
@@ -229,6 +245,26 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
   assert.deepEqual(shop.body.areas, areaList.body.areas.map(({ code, name }) => ({ code, name })));
   assert.equal(shop.body.merchants[0].region, cityArea.name);
   assert.equal(shop.body.merchants[0].areaCode, cityArea.code);
+  assert.deepEqual(shop.body.currentOffers.find(({ productId }) => productId === product._id).branch,
+    { id: branch.id, name: branchBody.name, address: branchBody.address, coordinates });
+  const secondShop = await request('POST', '/merchants/me/branches', {
+    token: owner, body: { ...branchBody, name: 'Second city shop' },
+  });
+  const otherBranch = secondShop.body.branches.find(({ name }) => name === 'Second city shop');
+  assert.equal((await request('PUT', '/merchants/me/inventory', {
+    token: owner, body: { productId: product._id, branchId: otherBranch.id, quantity: 1 },
+  })).status, 200);
+  const branches = (await request('GET', '/customer/catalog', { token: buyer })).body.currentOffers
+    .filter(({ productId }) => productId === product._id).map((offer) => offer.branch.id).sort();
+  assert.deepEqual(branches, [branch.id, otherBranch.id].sort());
+  const grouped = await request('GET', '/customer/catalog?limit=20', { token: buyer });
+  assert.equal(grouped.body.total, 1);
+  assert.deepEqual(grouped.body.observations, []);
+  const detailPage = await request('GET', '/customer/catalog?limit=50&productId=' + product._id, { token: buyer });
+  assert.equal(detailPage.body.total, 2);
+  assert.equal((await request('PUT', '/merchants/me/inventory', {
+    token: owner, body: { productId: product._id, branchId: otherBranch.id, quantity: 0 },
+  })).status, 200);
   assert.ok(shop.body.observations.some(({ productId, price, source }) =>
     productId === product._id && price === product.price && source === 'Merchant listing'));
   assert.equal(shop.body.merchants[0].email, undefined);
@@ -251,7 +287,7 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
   assert.equal((await recommendations(buyer))[0].viewCount, 3);
 
   const alternatePath = '/products/' + alternateProduct._id;
-  assert.equal((await request('PATCH', alternatePath, { token: other, body: { stock: 0 } })).status, 200);
+  assert.equal((await setStock(alternateProduct._id, other)).status, 200);
   assert.deepEqual(await recommendations(buyer), [{ productId: product._id, viewCount: 3 }]);
   assert.equal((await request('DELETE', alternatePath, { token: other })).status, 204);
   assert.equal(await ProductOpen.countDocuments({ product: alternateProduct._id }), 0);
@@ -290,7 +326,8 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
   assert.equal((await request('GET', productPath, { token: owner })).body.product.rating.value, 5);
   const discounted = await request('PATCH', productPath, { token: owner, body: { discount: 10 } });
   assert.equal(discounted.body.product.discount, 10);
-  const cleared = await request('PATCH', productPath, { token: owner, body: { discount: null, stock: 0 } });
+  assert.equal((await setStock(product._id, owner)).status, 200);
+  const cleared = await request('PATCH', productPath, { token: owner, body: { discount: null } });
   assert.equal(cleared.body.product.stock, 0);
   assert.equal(cleared.body.product.discount, undefined);
   assert.equal((await request('DELETE', ratingPath, { token: owner })).status, 409);
@@ -339,11 +376,11 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
   });
   const legacyRating = await Rating.create({ merchant: legacy._id, value: 4 });
   const legacyProduct = await Product.create({
-    ...listing, area: undefined, location: 'Samarkand', merchant: legacy._id,
+    ...listing, branch: undefined, location: 'Samarkand', merchant: legacy._id,
     rating: legacyRating._id, category: alternate.body.category._id,
   });
   const ambiguousProduct = await Product.create({
-    ...listing, area: undefined, location: 'Tashkent', merchant: legacy._id,
+    ...listing, branch: undefined, location: 'Tashkent', merchant: legacy._id,
     rating: legacyRating._id, category: alternate.body.category._id,
   });
   assert.equal(await migrateLegacyMerchantProfiles(), 1);
