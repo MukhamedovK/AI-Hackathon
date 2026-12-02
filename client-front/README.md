@@ -56,4 +56,4 @@ The live merchant dashboard uses:
 | GET | `/areas`, `/categories` | Options for the product form |
 | GET | `/products/:id/comments` | Comments on the selected product |
 
-Branch-level stock and sales screens use the browser demo store. The live catalog uses per-product stock.
+In API mode, **Filiallar** and **Sotuvlar** use `/merchants/me/workspace`. Add a branch with a backend area, set a branch balance, and then record sales against that balance. The first branch balance becomes the listing's total stock. After that, the listing shows total stock across branches and stock edits belong in **Filiallar**. Shopper history shows recorded listing prices.

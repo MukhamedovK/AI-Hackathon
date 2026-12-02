@@ -93,10 +93,14 @@ async function publishPrices({ rows, source }, adminId) {
       if (previous?.price === price && previous.quantity === quantity) continue;
       if (previous) updated++;
       else added++;
+      const fields = { ...filter, price, quantity, source, origin: 'import' };
+      if (previous?.origin === 'listing' && !previous.listing) {
+        fields.listing = { price: previous.price, quantity: previous.quantity };
+      }
       operations.push({
         updateOne: {
           filter,
-          update: { $set: { ...filter, price, quantity, source, origin: 'import' }, $unset: { reviewStatus: 1 } },
+          update: { $set: fields, $unset: { reviewStatus: 1 } },
           upsert: true,
         },
       });

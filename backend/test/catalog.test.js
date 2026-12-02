@@ -229,7 +229,8 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
   assert.deepEqual(shop.body.areas, areaList.body.areas.map(({ code, name }) => ({ code, name })));
   assert.equal(shop.body.merchants[0].region, cityArea.name);
   assert.equal(shop.body.merchants[0].areaCode, cityArea.code);
-  assert.deepEqual(shop.body.observations, []);
+  assert.ok(shop.body.observations.some(({ productId, price, source }) =>
+    productId === product._id && price === product.price && source === 'Merchant listing'));
   assert.equal(shop.body.merchants[0].email, undefined);
   assert.deepEqual(await recommendations(buyer), []);
   assert.equal((await request('GET', '/customer/recommendations')).status, 401);

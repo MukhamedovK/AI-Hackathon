@@ -6,6 +6,8 @@ import argon2 from 'argon2';
 import mongoose from 'mongoose';
 import { createApp } from '../src/app.js';
 import { Area } from '../src/models/area.js';
+import { Branch } from '../src/models/branch.js';
+import { BranchStock } from '../src/models/branch-stock.js';
 import { Category } from '../src/models/category.js';
 import { Company } from '../src/models/company.js';
 import { MarketEntry } from '../src/models/market-entry.js';
@@ -14,6 +16,7 @@ import { PriceObservation } from '../src/models/price-observation.js';
 import { Product } from '../src/models/product.js';
 import { Rating } from '../src/models/rating.js';
 import { RefreshSession } from '../src/models/refresh-session.js';
+import { Sale } from '../src/models/sale.js';
 import { User } from '../src/models/user.js';
 import { demoCategoryIds, demoCompanyIds } from '../src/services/market-provenance.js';
 
@@ -31,7 +34,7 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
       await mongoose.disconnect();
     }
   });
-  await Promise.all([Area, Category, Company, MarketEntry, PriceImport, PriceObservation, Product, Rating, RefreshSession, User]
+  await Promise.all([Area, Branch, BranchStock, Category, Company, MarketEntry, PriceImport, PriceObservation, Product, Rating, RefreshSession, Sale, User]
     .map((Model) => Model.init()));
 
   const company = await Company.create({
@@ -149,4 +152,54 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
   assert.equal(recorded.source, 'Merchant listing');
   assert.equal(latest.currentOffers.find((item) => item.productId === listing.id).price, 15000);
   assert.equal(await PriceImport.countDocuments({ publishedBy: admin._id }), 2);
+
+  const stockApi = (method, path, body) => request(method, '/merchants/me' + path, body, merchantToken);
+  assert.equal((await request('GET', '/merchants/me/workspace', undefined, token)).status, 403);
+  const branchInput = { name: 'First branch', area: area.id, address: 'Sample street' };
+  const branchResult = await stockApi('POST', '/branches', branchInput);
+  assert.equal(branchResult.status, 201);
+  const branchId = branchResult.body.branches[0].id;
+  assert.equal((await stockApi('POST', '/branches', { ...branchInput, name: 'FIRST BRANCH' })).status, 409);
+  const secondBranch = await stockApi('POST', '/branches', { ...branchInput, name: 'Second branch' });
+  assert.equal(secondBranch.status, 201);
+  const secondBranchId = secondBranch.body.branches.find(({ name }) => name === 'Second branch').id;
+  const byWeight = {
+    name: 'Bulk apples', category: category.id, area: area.id, price: 16000, stock: 2.125, unit: 'kg',
+    description: 'Fixture by weight', image: 'https://example.test/bulk.jpg',
+  };
+  assert.equal((await request('POST', '/products', { ...byWeight, unit: 'item' }, merchantToken)).status, 400);
+  const newListing = await request('POST', '/products', byWeight, merchantToken);
+  assert.equal(newListing.status, 201);
+  const stock = { branchId, productId: newListing.body.product._id, quantity: 3.125 };
+  const foreignBranch = await Branch.create({ ...branchInput, company: demoCompanyIds[0] });
+  assert.equal((await stockApi('PUT', '/inventory', { ...stock, branchId: foreignBranch.id })).status, 404);
+  const balances = await Promise.all([
+    stockApi('PUT', '/inventory', stock),
+    stockApi('PUT', '/inventory', { ...stock, branchId: secondBranchId, quantity: 1.5 }),
+  ]);
+  assert.deepEqual(balances.map(({ status }) => status), [200, 200]);
+  assert.equal((await request('PATCH', '/products/' + stock.productId, { stock: 9 }, merchantToken)).status, 409);
+  const sale = { ...stock, quantity: 1.125, requestId: randomUUID() };
+  const duplicateSales = await Promise.all([stockApi('POST', '/sales', sale), stockApi('POST', '/sales', sale)]);
+  assert.deepEqual(duplicateSales.map(({ status }) => status), [201, 201]);
+  assert.equal((await stockApi('POST', '/sales', { ...sale, quantity: 1.5 })).status, 409);
+  assert.equal((await stockApi('POST', '/sales', { ...sale, requestId: randomUUID(), quantity: 5 })).status, 409);
+  const workspace = await stockApi('GET', '/workspace');
+  assert.equal(workspace.body.sales.length, 1);
+  assert.equal(workspace.body.sales[0].priceUzs, 16000);
+  assert.equal(workspace.body.balances.find((row) => row.branchId === branchId).quantity, 2);
+  assert.equal(workspace.body.products.find(({ id }) => id === stock.productId).stock, 3.5);
+  assert.equal((await request('DELETE', '/products/' + stock.productId, undefined, merchantToken)).status, 409);
+
+  const date = latest.currentOffers[0].date;
+  const imported = await api('POST', '/imports/publish', {
+    source: 'Regulator record',
+    rows: [{ date, productId: stock.productId, merchantId: company.id, price: 20000, quantity: 1 }],
+  });
+  assert.equal(imported.status, 200);
+  assert.equal(imported.body.products.find(({ id }) => id === stock.productId).unit, 'kg');
+  assert.equal(imported.body.observations.find((row) => row.productId === stock.productId).price, 20000);
+  const shopper = await request('GET', '/customer/catalog', undefined, merchantToken);
+  assert.equal(shopper.body.products.find(({ id }) => id === stock.productId).unit, 'kg');
+  assert.equal(shopper.body.observations.find((row) => row.productId === stock.productId).price, 16000);
 });

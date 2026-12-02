@@ -14,10 +14,17 @@ export async function recordListingPrice(product, session) {
   };
   const before = await PriceObservation.findOne(filter).session(session).lean();
   const price = listingPrice(product);
-  if (before && (before.origin !== 'listing' || before.price === price)) return;
+  const area = product.area?._id ?? product.area ?? null;
+  if (before?.listing?.price === price && String(before.listing.area ?? null) === String(area)) return;
 
-  await PriceObservation.updateOne(filter, {
-    $set: { ...filter, price, quantity: 1, source: listingSource, origin: 'listing' },
-    $unset: { reviewStatus: 1 },
-  }, { session, upsert: true, runValidators: true });
+  // Store the public listing snapshot even when a regulator import supplies the monitoring price.
+  const listing = { price, quantity: 1, area };
+  if (before?.origin === 'import') {
+    await PriceObservation.updateOne(filter, { $set: { listing } }, { session, runValidators: true });
+    return;
+  }
+
+  const update = { $set: { ...filter, price, quantity: listing.quantity, source: listingSource, origin: 'listing', listing } };
+  if (before && before.price !== price) update.$unset = { reviewStatus: 1 };
+  await PriceObservation.updateOne(filter, update, { session, upsert: true, runValidators: true });
 }

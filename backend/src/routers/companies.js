@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { HttpError, requireMerchant, validate } from '../http.js';
+import { Branch } from '../models/branch.js';
 import { Company } from '../models/company.js';
 import { User } from '../models/user.js';
 import { companyInput } from '../schemas.js';
@@ -74,6 +75,7 @@ export function createCompanyRouter(authenticate) {
         }
         throw new HttpError(404, 'Company not found.');
       }
+      await Branch.deleteMany({ company: company._id }, { session });
       await User.updateOne(
         { _id: req.user._id, company: company._id },
         { $unset: { company: 1, companyStatus: 1 } }, { session },

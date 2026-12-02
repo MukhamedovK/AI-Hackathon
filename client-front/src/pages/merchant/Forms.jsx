@@ -35,10 +35,10 @@ function ProductFields({ merchant, product }) {
   </>
 }
 
-function BranchFields() {
+function BranchFields({ areas }) {
   return <>
     <label className="field">Filial nomi<input className="input" name="name" maxLength={100} required /></label>
-    <label className="field">Hudud<input className="input" name="region" maxLength={100} placeholder="Toshkent shahri" required /></label>
+    {areas ? <AreaSelect areas={areas} /> : <label className="field">Hudud<input className="input" name="region" maxLength={100} placeholder="Toshkent shahri" required /></label>}
     <label className="field">Manzil<input className="input" name="address" autoComplete="street-address" maxLength={180} required /></label>
   </>
 }
@@ -47,7 +47,8 @@ function InventoryFields({ merchant, editor }) {
   const [productId, setProductId] = useState(editor.product?.id ?? merchant.products[0]?.id ?? '')
   const [branchId, setBranchId] = useState(editor.branch?.id ?? merchant.branches[0]?.id ?? '')
   const quantity = merchant.balances.find((row) => row.productId === productId && row.branchId === branchId)?.quantity ?? 0
-  const measure = merchant.products.find(({ id }) => id === productId)?.unit
+  const product = merchant.products.find(({ id }) => id === productId)
+  const measure = product?.unit
   return <>
     <label className="field">Mahsulot<select className="select" name="productId" value={productId} onChange={(event) => setProductId(event.target.value)} required>
       {!merchant.products.length && <option value="">Mahsulot yo‘q</option>}
@@ -58,6 +59,8 @@ function InventoryFields({ merchant, editor }) {
       {merchant.branches.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
     </select></label>
     {measure && <p className="merchant-current-stock">Joriy qoldiq: <strong>{number(quantity, 3)} {unit(measure)}</strong></p>}
+    {editor.kind === 'stock' && product?.stock > 0 && !product.inventoryManaged
+      && <p>Avvalgi umumiy qoldiq: {number(product.stock, 3)} {unit(measure)}. Birinchi filial qoldig‘i shu miqdor o‘rniga hisoblanadi.</p>}
     <label className="field">{editor.kind === 'sale' ? 'Sotilgan miqdor' : 'Yangi qoldiq miqdori'}{measure ? ` (${unit(measure)})` : ''}
       <input className="input" name="quantity" inputMode="decimal" required /></label>
   </>
@@ -68,6 +71,7 @@ export function MerchantEditor({ editor, merchant, close }) {
   const dialog = useRef(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [requestId] = useState(() => editor.kind === 'sale' ? crypto.randomUUID() : undefined)
   const title = editor.kind === 'product' && editor.product ? 'Mahsulotni tahrirlash' : editorTitle[editor.kind]
 
   useEffect(() => {
@@ -77,6 +81,7 @@ export function MerchantEditor({ editor, merchant, close }) {
   async function submit(event) {
     event.preventDefault()
     const data = Object.fromEntries(new FormData(event.currentTarget))
+    if (requestId) data.requestId = requestId
     if (editor.kind === 'product' && editor.product) {
       data.id = editor.product.id
       data.unit ??= editor.product.unit
@@ -99,7 +104,7 @@ export function MerchantEditor({ editor, merchant, close }) {
       </div>
       <form className="merchant-form" onSubmit={submit} noValidate>
         {editor.kind === 'product' ? <ProductFields merchant={merchant} product={editor.product} />
-          : editor.kind === 'branch' ? <BranchFields />
+          : editor.kind === 'branch' ? <BranchFields areas={merchant.areas} />
             : <InventoryFields merchant={merchant} editor={editor} />}
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="merchant-dialog-actions">

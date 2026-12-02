@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { MessageSquare, Pencil, Plus, Star } from 'lucide-react'
-import { dateText, money, number } from '../../data/catalog.js'
+import { dateText, money, number, unit } from '../../data/catalog.js'
 import { companyError, merchantProductApi } from '../../data/repository.js'
 import { CompanyProductForm } from './CompanyProductForm.jsx'
 
@@ -83,8 +83,8 @@ export function MerchantCatalog() {
             <tbody>{products.map((product) => <tr key={product._id}>
               <td><strong>{product.name}</strong><small>{product.category?.name}</small></td>
               <td>{product.area?.name ?? product.location ?? '—'}</td>
-              <td>{money(product.price)}</td>
-              <td>{number(product.stock)}</td>
+              <td>{money(product.price)} / {unit(product.unit ?? 'item')}</td>
+              <td>{number(product.stock, 3)} {unit(product.unit ?? 'item')}</td>
               <td>{product.rating?.value == null ? 'Baholanmagan' : <span className="merchant-rating"><Star size={15} />{number(product.rating.value, 1)} / 5</span>}</td>
               <td><div className="merchant-row-actions">
                 <button className="btn btn-ghost btn-sm" type="button" disabled={!!editor} aria-label={`${product.name} — tahrirlash`}

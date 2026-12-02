@@ -36,11 +36,11 @@ export const saveFavorite = task('customer/favorite', repository.favorite, (_, {
 export const enrollMerchant = task('merchant/enroll', repository.enrollMerchant)
 export const loadMerchant = task('merchant/load', repository.merchantWorkspace, (_, { getState }) => {
   const { user, merchantStatus } = getState().customer
-  return mode === 'local' && user?.role === 'merchant' && !['loading', 'saving'].includes(merchantStatus)
+  return user?.role === 'merchant' && (mode === 'local' || user.companyStatus === 'active') && !['loading', 'saving'].includes(merchantStatus)
 })
 export const changeMerchant = task('merchant/commit', repository.changeMerchant, (_, { getState }) => {
   const { user, merchantStatus } = getState().customer
-  return mode === 'local' && user?.role === 'merchant' && merchantStatus === 'ready'
+  return user?.role === 'merchant' && (mode === 'local' || user.companyStatus === 'active') && merchantStatus === 'ready'
 })
 
 const initialState = {

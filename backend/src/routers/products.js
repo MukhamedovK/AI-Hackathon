@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { HttpError, validate } from '../http.js';
 import { Area } from '../models/area.js';
+import { BranchStock } from '../models/branch-stock.js';
 import { Category } from '../models/category.js';
 import { Comment } from '../models/comment.js';
 import { Company } from '../models/company.js';
@@ -8,13 +9,16 @@ import { Product } from '../models/product.js';
 import { ProductOpen } from '../models/product-open.js';
 import { User } from '../models/user.js';
 import { Rating } from '../models/rating.js';
+import { Sale } from '../models/sale.js';
+import { validStock } from '../services/merchant-inventory.js';
 import { recordListingPrice } from '../services/price-monitoring.js';
 import { createMerchantRouter, nonemptyText, objectId, readId } from './catalog-shared.js';
 
 const productInput = z.strictObject({
   name: nonemptyText(150),
   rating: objectId.optional(),
-  stock: z.number().int().nonnegative(),
+  stock: z.number().nonnegative(),
+  unit: z.enum(['item', 'kg', 'l']).optional(),
   image: nonemptyText(2048).pipe(z.url({ protocol: /^https?$/ })),
   description: nonemptyText(2000),
   price: z.number().positive().max(Number.MAX_SAFE_INTEGER),
@@ -23,7 +27,7 @@ const productInput = z.strictObject({
   location: nonemptyText(250).optional(),
   category: objectId,
 });
-const productUpdate = productInput.partial().extend({
+const productUpdate = productInput.omit({ unit: true }).partial().extend({
   discount: productInput.shape.discount.nullable(),
 }).refine((body) => Object.keys(body).length > 0, 'Provide at least one field to update.');
 
@@ -64,6 +68,7 @@ export function createProductRouter(authenticate) {
   router.post('/', validate(productInput), async (req, res) => {
     const { _id: merchant, company, companyStatus } = req.user;
     if (companyStatus !== 'active') throw new HttpError(403, 'An active company membership is required.');
+    if (!validStock(req.body.stock, req.body.unit ?? 'item')) throw new HttpError(400, 'Stock does not match the product unit.');
     const product = await Product.db.transaction(async (session) => {
       await verifyReferences(req.body, merchant, session);
       const [created] = await Product.create([{ ...req.body, merchant, company }], { session });
@@ -91,9 +96,15 @@ export function createProductRouter(authenticate) {
     if (discount === null) update.$unset = { discount: 1 };
     else if (discount !== undefined) update.$set.discount = discount;
 
-    const recordsPrice = fields.price !== undefined || fields.stock !== undefined || discount !== undefined;
+    const recordsPrice = fields.price !== undefined || fields.stock !== undefined || fields.area !== undefined || discount !== undefined;
     async function save(session) {
       if (session) await verifyReferences(fields, req.user._id, session);
+      if (fields.stock !== undefined) {
+        const current = await Product.findOne(filter).select('unit inventoryManaged').session(session).lean();
+        if (!current) throw new HttpError(404, 'Product not found.');
+        if (current.inventoryManaged) throw new HttpError(409, 'Update stock through the branch inventory.');
+        if (!validStock(fields.stock, current.unit ?? 'item')) throw new HttpError(400, 'Stock does not match the product unit.');
+      }
       const product = await Product.findOneAndUpdate(filter, update, {
         returnDocument: 'after',
         runValidators: true,
@@ -113,6 +124,10 @@ export function createProductRouter(authenticate) {
     await Product.db.transaction(async (session) => {
       const product = await Product.findOneAndDelete(ownProduct(req), { session });
       if (!product) throw new HttpError(404, 'Product not found.');
+      if (await Sale.exists({ product: product._id }).session(session)) {
+        throw new HttpError(409, 'A product with recorded sales cannot be deleted.');
+      }
+      await BranchStock.deleteMany({ product: product._id }, { session });
       await Comment.deleteMany({ product: product._id }, { session });
       await ProductOpen.deleteMany({ product: product._id }, { session });
       await User.updateMany({ favoriteIds: product._id }, { $pull: { favoriteIds: product._id } }, { session });

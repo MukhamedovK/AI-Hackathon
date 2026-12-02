@@ -9,7 +9,7 @@ import { loadCatalog, restoreSession } from './store.js'
 import { AccountAccess } from './pages/AccountAccess.jsx'
 import { Market, Product, Saved } from './pages/Market.jsx'
 import { Profile } from './pages/Profile.jsx'
-import { MerchantEnrollment, MerchantLayout } from './pages/merchant/Workspace.jsx'
+import { MerchantEnrollment, MerchantLayout, MerchantOperations } from './pages/merchant/Workspace.jsx'
 import { CompanyApplication, CompanyMerchantLayout, CompanyOverview, CompanyWorkspace } from './pages/merchant/CompanyWorkspace.jsx'
 import { CompanyStart } from './pages/merchant/CompanyStart.jsx'
 import { MerchantCatalog } from './pages/merchant/MerchantCatalog.jsx'
@@ -101,8 +101,13 @@ export default function App() {
       : <Navigate replace to="/kirish" state={guestState} />}>
       <Route index element={mode === 'api' ? <CompanyOverview /> : <MerchantOverview />} />
       <Route path="mahsulotlar" element={mode === 'api' ? <MerchantCatalog /> : <MerchantProducts />} />
-      <Route path="filiallar" element={mode === 'api' ? <Navigate replace to="/sotuvchi" /> : <MerchantBranches />} />
-      <Route path="sotuvlar" element={mode === 'api' ? <Navigate replace to="/sotuvchi" /> : <MerchantSales />} />
+      {mode === 'api' ? <Route element={<MerchantOperations />}>
+        <Route path="filiallar" element={<MerchantBranches />} />
+        <Route path="sotuvlar" element={<MerchantSales />} />
+      </Route> : <>
+        <Route path="filiallar" element={<MerchantBranches />} />
+        <Route path="sotuvlar" element={<MerchantSales />} />
+      </>}
     </Route>
     <Route element={user ? <ShopLayout user={user} /> : <Navigate replace to="/kirish" state={guestState} />}>
       <Route index element={<Market />} />

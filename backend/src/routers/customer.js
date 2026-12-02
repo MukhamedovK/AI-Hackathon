@@ -5,9 +5,11 @@ import { Area } from '../models/area.js';
 import { Category } from '../models/category.js';
 import { Company } from '../models/company.js';
 import { ProductOpen } from '../models/product-open.js';
+import { PriceObservation } from '../models/price-observation.js';
 import { Product } from '../models/product.js';
 import { User } from '../models/user.js';
 import { approvedCompany } from '../services/companies.js';
+import { listingPrice, listingSource } from '../services/price-monitoring.js';
 import { readId } from './catalog-shared.js';
 
 const openCooldownMs = 30 * 60 * 1000;
@@ -28,19 +30,20 @@ async function shopperCatalog() {
   const companyById = new Map(companies.map((company) => [String(company._id), company]));
   const areaById = new Map(areas.map((area) => [String(area._id), area]));
   const listings = await Product.find({ company: { $in: companies.map(({ _id }) => _id) } })
-    .select('name category company price discount stock area location updatedAt')
+    .select('name category company unit price discount stock area location updatedAt')
     .sort({ name: 1, _id: 1 }).lean();
+  const listed = new Map(listings.map((listing) => [String(listing._id), listing]));
+  const history = await PriceObservation.find({
+    productId: { $in: listings.map(({ _id }) => _id) },
+    $or: [{ origin: 'listing' }, { listing: { $exists: true } }],
+  }).select('productId merchantId date price quantity listing').sort({ date: -1, _id: 1 }).lean();
 
   const products = [];
   const merchants = new Map();
   const currentOffers = [];
-  for (const listing of listings) {
-    const id = String(listing._id);
+  function merchantFor(listing, areaId = listing.area) {
     const companyId = String(listing.company);
-    products.push({ id, name: listing.name, categoryId: String(listing.category), unit: 'item' });
-    if (listing.stock <= 0) continue;
-
-    const area = areaById.get(String(listing.area));
+    const area = areaById.get(String(areaId));
     const region = area?.name ?? listing.location ?? 'Hudud ko‘rsatilmagan';
     const merchantId = JSON.stringify([companyId, area?.code ?? null, region]);
     const company = companyById.get(companyId);
@@ -52,22 +55,38 @@ async function shopperCatalog() {
       areaCode: area?.code ?? null,
       rating: company.company_rating,
     });
+    return merchantId;
+  }
+  for (const listing of listings) {
+    const id = String(listing._id);
+    products.push({ id, name: listing.name, categoryId: String(listing.category), unit: listing.unit ?? 'item' });
+    if (listing.stock <= 0) continue;
     currentOffers.push({
       id,
       productId: id,
-      merchantId,
+      merchantId: merchantFor(listing),
       quantity: 1,
-      price: Math.round(listing.price * (100 - (listing.discount ?? 0))) / 100,
+      price: listingPrice(listing),
       date: listing.updatedAt?.toISOString() ?? '',
     });
   }
+  const observations = history.flatMap((record) => {
+    const productId = String(record.productId);
+    const listing = listed.get(productId);
+    if (!listing || !listing.company.equals(record.merchantId)) return [];
+    const { price, quantity, area } = record.listing ?? record;
+    return [{
+      id: String(record._id), productId, merchantId: merchantFor(listing, area), price, quantity,
+      date: record.date, source: listingSource,
+    }];
+  });
 
   return {
     categories: categories.map(({ _id, name }) => ({ id: String(_id), name })),
     areas: areas.map(({ code, name }) => ({ code, name })),
     products,
     merchants: [...merchants.values()],
-    observations: [],
+    observations,
     currentOffers,
   };
 }

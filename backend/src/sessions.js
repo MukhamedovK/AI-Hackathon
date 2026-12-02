@@ -3,7 +3,7 @@ import { SignJWT, jwtVerify } from 'jose';
 import mongoose from 'mongoose';
 import { HttpError } from './http.js';
 
-const ACCESS_SECONDS = 15 * 60;
+const ACCESS_SECONDS = 24 * 60 * 60;
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 const COOKIE_NAME = 'marketwatch_refresh';
 const ISSUER = 'marketwatch-api';

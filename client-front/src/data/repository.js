@@ -255,9 +255,11 @@ export const merchantProductApi = {
     return (await api.post('/categories', { name })).data.category
   },
   async save(fields, id) {
-    const { name, category, area, image, description, price, stock, discount } = fields
+    const { name, category, area, image, description, price, stock, discount, unit } = fields
     // Existing ratings are preserved. New listings remain unrated until there is a rating record.
-    const product = { name, category, area, image, description, price: Number(price), stock: Number(stock) }
+    const product = { name, category, area, image, description, price: Number(price) }
+    if (stock !== undefined) product.stock = Number(stock)
+    if (!id) product.unit = unit
     if (discount !== '') product.discount = Number(discount)
     else if (id) product.discount = null
     const response = id
@@ -317,6 +319,37 @@ const remote = {
   async enrollMerchant(profile) {
     await companyApi.enroll(profile)
     return requireAccount((await api.get('/auth/me')).data.user)
+  },
+  async merchantWorkspace() {
+    return (await api.get('/merchants/me/workspace')).data
+  },
+  async changeMerchant({ kind, data }) {
+    const base = '/merchants/me'
+    if (kind === 'branch') {
+      const { name, area, address } = data
+      try {
+        return (await api.post(base + '/branches', { name, area, address })).data
+      } catch (error) {
+        if (error.response?.status === 409) throw new Error('Bu nomdagi filial kompaniyada mavjud.', { cause: error })
+        throw error
+      }
+    }
+    const { productId, branchId, requestId } = data
+    const input = String(data.quantity ?? '').trim().replace(',', '.')
+    if (!/^\d+(\.\d{1,3})?$/.test(input)) throw new Error('Miqdorni to‘g‘ri kiriting.')
+    const fields = { productId, branchId, quantity: Number(input) }
+    if (kind === 'stock') return (await api.put(base + '/inventory', fields)).data
+    if (kind === 'sale') {
+      try {
+        return (await api.post(base + '/sales', { ...fields, requestId })).data
+      } catch (error) {
+        if (error.response?.data?.error === 'There is not enough stock at this branch.') {
+          throw new Error('Sotuv miqdori filialdagi qoldiqdan oshmasligi kerak.', { cause: error })
+        }
+        throw error
+      }
+    }
+    throw new Error('Bu amalni bajarib bo‘lmaydi.')
   },
   async favorite({ productId, saved }) {
     const { data } = await api.put(`/customer/favorites/${encodeURIComponent(productId)}`, { saved })

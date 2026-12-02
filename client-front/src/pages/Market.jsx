@@ -186,7 +186,7 @@ export function Product() {
         <div className="panel-heading"><div><h2>Narxlar tarixi</h2><p>1 {unit(product.unit)} uchun qayd etilgan narxlar</p></div></div>
         {history.length ? <div className="overflow-x-auto"><table className="table price-history">
           <thead><tr><th>Sana</th><th>Sotuvchi</th><th>Narx</th></tr></thead>
-          <tbody>{history.slice(0, showAll ? history.length : 8).map((entry) => <tr key={entry.id}><td>{dateText(entry.date)}</td><td>{entry.merchant.name}<small>{entry.source}</small></td><td>{money(entry.unitPrice)}</td></tr>)}</tbody>
+          <tbody>{history.slice(0, showAll ? history.length : 8).map((entry) => <tr key={entry.id}><td>{dateText(entry.date)}</td><td>{entry.merchant.name}<small>{entry.source === 'Merchant listing' ? 'Sotuvchi e’loni' : entry.source}</small></td><td>{money(entry.unitPrice)}</td></tr>)}</tbody>
         </table></div> : <p className="muted px-5 pb-5">Narxlar tarixi hali mavjud emas.</p>}
         {history.length > 8 && <button className="btn btn-ghost show-history" onClick={() => setShowAll(!showAll)}>{showAll ? 'Qisqartirish' : 'Barcha yozuvlarni ko‘rsatish'}</button>}
       </section>

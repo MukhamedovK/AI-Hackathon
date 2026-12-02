@@ -4,6 +4,8 @@ import mongoose from 'mongoose';
 import { createApp } from './app.js';
 import { loadConfig } from './config/env.js';
 import { Area } from './models/area.js';
+import { Branch } from './models/branch.js';
+import { BranchStock } from './models/branch-stock.js';
 import { Category } from './models/category.js';
 import { Comment } from './models/comment.js';
 import { Company } from './models/company.js';
@@ -14,6 +16,7 @@ import { Product } from './models/product.js';
 import { ProductOpen } from './models/product-open.js';
 import { Rating } from './models/rating.js';
 import { RefreshSession } from './models/refresh-session.js';
+import { Sale } from './models/sale.js';
 import { User } from './models/user.js';
 import { migrateLegacyMerchantProfiles } from './services/companies.js';
 import { seedAndLinkAreas } from './services/areas.js';
@@ -46,6 +49,8 @@ async function start() {
     User.init(),
     RefreshSession.init(),
     Area.init(),
+    Branch.init(),
+    BranchStock.init(),
     Category.init(),
     Comment.init(),
     Company.init(),
@@ -55,6 +60,7 @@ async function start() {
     Product.init(),
     ProductOpen.init(),
     Rating.init(),
+    Sale.init(),
   ]);
   await migrateLegacyMerchantProfiles();
   const areas = await seedAndLinkAreas();

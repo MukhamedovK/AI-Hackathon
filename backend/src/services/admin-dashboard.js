@@ -18,7 +18,7 @@ export async function monitoringDirectory(session = null) {
   const companies = await Company.find({ ...approvedCompany, _id: { $nin: demoCompanyIds } })
     .select('name company_rating').session(session).lean();
   const listings = await Product.find({ company: { $in: companies.map(({ _id }) => _id) } })
-    .select('name area location company category stock price discount updatedAt')
+    .select('name area location company category unit stock price discount updatedAt')
     .populate({ path: 'area', select: 'name', ordered: true }).session(session).lean();
   const entries = await MarketEntry.find().session(session).lean();
   const allCategories = await Category.find().select('name').session(session).lean();
@@ -38,7 +38,7 @@ export async function monitoringDirectory(session = null) {
     const id = String(listing._id);
     const merchantId = String(listing.company);
     products.set(id, {
-      id, name: listing.name, categoryId: String(listing.category), unit: 'item', active: true, linked: true, merchantId,
+      id, name: listing.name, categoryId: String(listing.category), unit: listing.unit ?? 'item', active: true, linked: true, merchantId,
     });
     const region = listing.area?.name ?? listing.location;
     if (region) regions.get(merchantId).add(region);

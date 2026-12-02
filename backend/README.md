@@ -12,6 +12,19 @@ From `backend/`, run `npm ci` and `npm start`. The server uses dotenv to load `b
 
 The local server listens on `127.0.0.1:3001` by default. Use a same-origin proxy from the frontend when possible. For separate local origins, configure `CORS_ORIGINS` and enable credentials on the frontend's Axios client. Production cookies require HTTPS.
 
+## Frontend data mapping
+
+| Frontend data | MongoDB source |
+| --- | --- |
+| Admin merchant and product directories | Approved `Company` and `Product` records, plus regulator-only directory entries and overrides in `MarketEntry` |
+| Shared categories and regions | `Category` and `Area` |
+| Admin observations, review status and import log | `PriceObservation` and `PriceImport`. Reviews are stored with the observation they refer to. |
+| Shopper offers and price history | In-stock `Product` listings are the current offers. Public listing snapshots in `PriceObservation` provide history. |
+| Favorites, ratings and comments | `User.favoriteIds`, `Rating` and `Comment` |
+| Merchant workspace | Company-owned `Branch` records, `BranchStock` balances per listing and branch, and `Sale` events with the unit and price at sale time |
+
+The static datasets in the two frontends are demo fixtures. Their synthetic prices, browser accounts and local stock changes are not imported into the configured database. For a live listing, `price` is expressed in UZS per unit. Admin CSV observations can specify a package quantity, which the dashboard uses to calculate the unit price. A regulator import can replace the monitoring value for a listing on a given day while preserving the public listing snapshot for that day.
+
 ## Account API
 
 Use JSON with `Content-Type: application/json`. Each account has a unique phone number. International numbers and local nine-digit Uzbek numbers are accepted. Numbers are stored in normalized international format.
@@ -58,13 +71,26 @@ Send a merchant access token in `Authorization: Bearer <token>` for every catalo
 | --- | --- |
 | `/api/categories` | `name`. Categories are shared across merchant accounts. |
 | `/api/ratings` | `value`, a merchant-entered score from 0 to 5. |
-| `/api/products` | `name`, `stock`, `image`, `description`, `price`, `area`, and `category`. Optional fields are `rating` (a rating ID), `location` (an address or location note), and `discount` (a percentage from 0 to 100). |
+| `/api/products` | `name`, `stock`, `image`, `description`, `price`, `area`, and `category`. Optional fields are `unit` on creation, a `rating` ID, a `location` note, and `discount` from 0 to 100. |
 
-Use `GET /api/areas` with a merchant token to list the Area records. Pass the selected `_id` as `area`, alongside the category ID. Product responses include the area name and code, category name, and rating value if one exists. Stock is a nonnegative integer, image is an HTTP or HTTPS URL, and price is a positive amount in UZS. Send `"discount": null` in a product patch to clear it.
+Use `GET /api/areas` with a merchant token to list the Area records. Pass the selected `_id` as `area`, alongside the category ID. Product responses include the area name and code, category name, and rating value if one exists. Existing listings without a unit use `item`. Listings measured in `kg` or `l` support three decimal places in stock. Listings measured in `item` require integer stock. A listing keeps its unit after creation so historical prices stay comparable. Images are HTTP or HTTPS URLs. Send `"discount": null` in a product patch to clear it.
 
 Startup seeds Uzbekistan's 14 top-level areas, including *Toshkent shahri* and *Toshkent viloyati*, and links older listings whose location matches an area alias. Listings with ambiguous locations retain their existing text. [Uzbekistan Statistics Agency](https://siat.stat.uz/data/3541/?lang=uz)
 
 Merchants can access only the products and ratings they own. Creating a product requires an active company membership and adds its ID to the company's products. Deleting a category or rating referenced by a product returns 409. The catalog uses MongoDB transactions to keep these links valid during concurrent requests, so use a replica set such as MongoDB Atlas.
+
+## Merchant workspace API
+
+These routes require an active merchant account. Branches belong to the company. Stock and sales operate on listings owned by the signed-in merchant.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/merchants/me/workspace` | Returns areas, categories, products, branches, balances and sales |
+| `POST /api/merchants/me/branches` | Adds a branch using `{ name, area, address }` |
+| `PUT /api/merchants/me/inventory` | Sets an absolute balance using `{ productId, branchId, quantity }` |
+| `POST /api/merchants/me/sales` | Records a sale using `{ productId, branchId, quantity, requestId }`. Use the same UUID when retrying the same sale. |
+
+The first branch balance switches the listing from its legacy standalone stock to the sum of branch balances. Updates and stock reductions commit with the listing stock and sale record in a single transaction. A sale is rejected if the branch lacks stock. Listings with recorded sales remain available for historical references.
 
 ## Customer recommendations API
 

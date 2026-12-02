@@ -59,7 +59,7 @@ export function MerchantShell({ name, onLogout, children }) {
         {name && <strong>{name}</strong>}
       </div>
       <nav aria-label="Sotuvchi menyusi">
-        {(mode === 'api' ? navigation.slice(0, 2) : navigation).map(({ to, label, icon: Icon }) =>
+        {navigation.map(({ to, label, icon: Icon }) =>
           <NavLink key={to} end={to === '/sotuvchi'} to={to}><Icon size={18} aria-hidden="true" />{label}</NavLink>)}
       </nav>
       <Link className="merchant-return" to="/profil"><ArrowLeft size={17} /> Xaridor profiliga qaytish</Link>
@@ -70,6 +70,18 @@ export function MerchantShell({ name, onLogout, children }) {
       {children}
     </main>
   </div>
+}
+
+export function MerchantOperations() {
+  const dispatch = useDispatch()
+  const { merchant, merchantStatus, merchantError } = useSelector((state) => state.customer)
+  useEffect(() => { dispatch(loadMerchant()) }, [dispatch])
+
+  if (merchantStatus === 'error') return <div className="empty-panel">
+    <p role="alert">{merchantError}</p><button className="btn btn-primary" onClick={() => dispatch(loadMerchant())}>Qayta urinish</button>
+  </div>
+  if (!merchant || merchantStatus === 'loading') return <p className="empty-panel" role="status">Filial ma’lumotlari yuklanmoqda…</p>
+  return <Outlet context={{ merchant, saving: merchantStatus === 'saving' }} />
 }
 
 export function MerchantLayout({ user }) {

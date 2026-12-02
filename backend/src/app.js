@@ -13,6 +13,7 @@ import { createCategoryRouter } from './routers/categories.js';
 import { createCommentRouter } from './routers/comments.js';
 import { createCompanyRouter } from './routers/companies.js';
 import { createCustomerRouter } from './routers/customer.js';
+import { createMerchantWorkspaceRouter } from './routers/merchant-workspace.js';
 import { createProductRouter } from './routers/products.js';
 import { createRatingRouter } from './routers/ratings.js';
 import { createSessions } from './sessions.js';
@@ -34,6 +35,7 @@ export function createApp(config, { users = User, refreshSessions = RefreshSessi
   app.use('/api/admin', createAdminDashboardRouter(sessions.authenticate));
   app.use('/api/companies', createCompanyRouter(sessions.authenticate));
   app.use('/api/customer', createCustomerRouter(sessions.authenticate));
+  app.use('/api/merchants/me', createMerchantWorkspaceRouter(sessions.authenticate));
   app.use('/api/areas', createAreaRouter(sessions.authenticate));
   app.use('/api/products/:productId/comments', createCommentRouter(sessions.authenticate));
   app.use('/api/products', createProductRouter(sessions.authenticate));

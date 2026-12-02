@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
 import { companyError, merchantProductApi } from '../../data/repository.js'
+import { unit } from '../../data/catalog.js'
+import { units } from '../../data/merchant.js'
 import { AreaSelect } from './AreaSelect.jsx'
 
 export function CompanyProductForm({ product, onSaved, onClose }) {
   const [choices, setChoices] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [measure, setMeasure] = useState(product?.unit ?? 'item')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -69,9 +72,14 @@ export function CompanyProductForm({ product, onSaved, onClose }) {
       </select>
     </label>
     <AreaSelect areas={choices.areas} selected={product?.area?._id} />
+    {product ? <p>O‘lchov birligi: {unit(measure)}</p>
+      : <label className="field">O‘lchov birligi<select className="select" name="unit" value={measure} onChange={(event) => setMeasure(event.target.value)}>
+        {units.map((option) => <option key={option} value={option}>{unit(option)}</option>)}
+      </select></label>}
     <div className="merchant-two-fields">
       <label className="field">Narx (so‘m)<input className="input" name="price" type="number" defaultValue={product?.price} min="0.01" step="0.01" required /></label>
-      <label className="field">Qoldiq<input className="input" name="stock" type="number" defaultValue={product?.stock} min="0" step="1" required /></label>
+      {product?.inventoryManaged ? <p>Qoldiqni Filiallar bo‘limida yangilang.</p>
+        : <label className="field">Qoldiq<input className="input" name="stock" type="number" defaultValue={product?.stock} min="0" step={measure === 'item' ? '1' : '0.001'} required /></label>}
     </div>
     <label className="field">Chegirma (%)<input className="input" name="discount" type="number" defaultValue={product?.discount} min="0" max="100" step="any" /></label>
     <label className="field">Rasm havolasi<input className="input" name="image" defaultValue={product?.image} type="url" maxLength={2048} required /></label>
