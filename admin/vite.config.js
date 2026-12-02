@@ -1,15 +1,27 @@
+import { env } from 'node:process'
+import { fileURLToPath } from 'node:url'
+import dotenv from 'dotenv'
+import tailwindcss from '@tailwindcss/vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
 import { defineConfig } from 'vite'
 
-// https://vite.dev/config/
-export default defineConfig({
-  devtools: {
-    // Remove this `apply` property to enable devtools for build as well
-    apply: 'serve',
-  },
-  plugins: [
-    react(),
-    babel({ presets: [reactCompilerPreset()] })
-  ],
+dotenv.config({ path: fileURLToPath(new URL('./.env', import.meta.url)), quiet: true })
+const apiUrl = env.API_URL?.trim()
+const apiPath = '/api'
+
+export default defineConfig(({ command }) => {
+  const target = apiUrl ? URL.parse(apiUrl) : null
+  if (apiUrl && (!target || !['http:', 'https:'].includes(target.protocol) || target.origin !== apiUrl.replace(/\/$/, ''))) {
+    throw new Error('API_URL must be an HTTP or HTTPS origin')
+  }
+
+  return {
+    // Development uses a same-origin proxy. Static builds carry only the public API address.
+    define: {
+      'import.meta.env.VITE_API_BASE_URL': JSON.stringify(command === 'build' && target ? target.origin + apiPath : apiPath),
+    },
+    server: { proxy: { [apiPath]: target?.origin ?? 'http://127.0.0.1:3001' } },
+    plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss()],
+  }
 })

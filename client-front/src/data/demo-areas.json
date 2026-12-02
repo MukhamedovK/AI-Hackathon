@@ -1,0 +1,58 @@
+[
+  {
+    "code": "andijan",
+    "name": "Andijon viloyati"
+  },
+  {
+    "code": "bukhara",
+    "name": "Buxoro viloyati"
+  },
+  {
+    "code": "fergana",
+    "name": "Farg‘ona viloyati"
+  },
+  {
+    "code": "jizzakh",
+    "name": "Jizzax viloyati"
+  },
+  {
+    "code": "karakalpakstan",
+    "name": "Qoraqalpog‘iston Respublikasi"
+  },
+  {
+    "code": "kashkadarya",
+    "name": "Qashqadaryo viloyati"
+  },
+  {
+    "code": "khorezm",
+    "name": "Xorazm viloyati"
+  },
+  {
+    "code": "namangan",
+    "name": "Namangan viloyati"
+  },
+  {
+    "code": "navoi",
+    "name": "Navoiy viloyati"
+  },
+  {
+    "code": "samarkand",
+    "name": "Samarqand viloyati"
+  },
+  {
+    "code": "surkhandarya",
+    "name": "Surxondaryo viloyati"
+  },
+  {
+    "code": "syrdarya",
+    "name": "Sirdaryo viloyati"
+  },
+  {
+    "code": "tashkent-city",
+    "name": "Toshkent shahri"
+  },
+  {
+    "code": "tashkent-region",
+    "name": "Toshkent viloyati"
+  }
+]
