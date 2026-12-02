@@ -6,22 +6,22 @@ import { ArrowUpRight, Check, FileSpreadsheet, UploadCloud } from 'lucide-react'
 import { displayName, sourceLabel, statusLabel, tenth, unitLabel } from '../data/uzbek.js'
 import { asMoney, dateLabel, unitPrice } from '../data/market.js'
 import { useFeed } from '../data/useFeed.js'
-import { commitChange, previewImport } from '../store.js'
+import { commitChange, previewImport } from '../redux/dashboardSlice.js'
 import { Empty, PageTitle, PanelTitle, Status } from '../components/Common.jsx'
 
 const statuses = ['Open', 'Investigating', 'Closed']
 
-export function Alerts({ db }) {
+export function Alerts() {
   const dispatch = useDispatch()
   const [query, setQuery] = useSearchParams()
   const [status, setStatus] = useState('All')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const feed = useFeed({ kind: 'alerts', status: status === 'All' ? undefined : status }, db)
+  const feed = useFeed({ kind: 'alerts', status: status === 'All' ? undefined : status })
   const visible = feed.rows
   const focusId = query.get('focus')
   const current = visible.find(({ id }) => id === focusId)
-  const detail = useFeed(focusId && !current ? { kind: 'alerts', focus: focusId } : null, db)
+  const detail = useFeed(focusId && !current ? { kind: 'alerts', focus: focusId } : null)
   const focus = current ?? detail.rows[0] ?? visible[0]
 
   async function review(value) {
@@ -78,7 +78,7 @@ export function Alerts({ db }) {
 }
 
 export function Imports({ db }) {
-  const imports = useFeed({ kind: 'imports' }, db)
+  const imports = useFeed({ kind: 'imports' })
   const dispatch = useDispatch()
   const [sourceText, setSourceText] = useState('')
   const [source, setSource] = useState('')

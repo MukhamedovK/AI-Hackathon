@@ -15,25 +15,46 @@ import { readId } from './catalog-shared.js';
 import { pagination } from '../pagination.js';
 
 const openCooldownMs = 30 * 60 * 1000;
-const recommendationLimit = 6;
+const recommendationLimit = 2;
 const favoriteInput = z.strictObject({ saved: z.boolean() });
+const normalized = (value) => String(value ?? '').normalize('NFKC').replace(/[‘’ʻʼ`]/gu, "'").toLowerCase().trim().replace(/\s+/g, ' ');
+const productKey = ({ name, categoryId, unit }) => JSON.stringify([normalized(name), categoryId, unit]);
+
+function distinctOffers(offers) {
+  const seen = new Set();
+  return [...offers].sort((a, b) => a.price / a.quantity - b.price / b.quantity).filter((offer) => {
+    const key = offer.branch?.id ?? offer.merchantId;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 async function visibleProduct(product, session) {
   const listing = await Product.findById(product).select('company').session(session).lean();
   return listing?.company && await Company.exists({ _id: listing.company, ...approvedCompany }).session(session);
 }
 
-async function shopperCatalog(includeHistory = true) {
-  const [categories, companies, areas] = await Promise.all([
+async function shopperCatalog(includeHistory = true, includeViews = false, productId) {
+  const [categories, companies, areas, anchor] = await Promise.all([
     Category.find().select('name').sort({ name: 1, _id: 1 }).lean(),
     Company.find(approvedCompany).select('name company_rating').lean(),
     Area.find().select('code name').sort({ name: 1, _id: 1 }).lean(),
+    typeof productId === 'string' && /^[a-f\d]{24}$/i.test(productId)
+      ? Product.findById(productId).select('name category unit company').lean() : null,
   ]);
   const companyById = new Map(companies.map((company) => [String(company._id), company]));
   const areaById = new Map(areas.map((area) => [String(area._id), area]));
-  const listings = await Product.find({ company: { $in: companies.map(({ _id }) => _id) } })
-    .select('name category company unit price discount stock branch area location updatedAt')
+  const scope = { company: { $in: companies.map(({ _id }) => _id) } };
+  if (productId) {
+    if (!anchor || !companyById.has(String(anchor.company))) scope._id = { $in: [] };
+    else scope.category = anchor.category;
+  }
+  const candidates = await Product.find(scope)
+    .select('name category company unit price discount stock branch area location updatedAt' + (includeViews ? ' viewCount' : ''))
     .sort({ name: 1, _id: 1 }).lean();
+  const listings = productId && anchor ? candidates.filter((listing) =>
+    normalized(listing.name) === normalized(anchor.name) && (listing.unit ?? 'item') === (anchor.unit ?? 'item')) : candidates;
   const listed = new Map(listings.map((listing) => [String(listing._id), listing]));
   const branches = await listingBranches(listings);
   const history = includeHistory ? await PriceObservation.find({
@@ -63,7 +84,8 @@ async function shopperCatalog(includeHistory = true) {
   }
   for (const listing of listings) {
     const id = String(listing._id);
-    products.push({ id, name: listing.name, categoryId: String(listing.category), unit: listing.unit ?? 'item' });
+    products.push({ id, name: listing.name, categoryId: String(listing.category), unit: listing.unit ?? 'item',
+      ...(includeViews && { viewCount: listing.viewCount ?? 0 }) });
     if (listing.stock <= 0) continue;
     const { assigned, available } = branches.get(id);
     for (const branch of available.length ? available : [assigned]) {
@@ -102,6 +124,12 @@ async function shopperCatalog(includeHistory = true) {
 
 export function createCustomerRouter(authenticate) {
   const router = Router();
+  let catalogInFlight;
+  function currentCatalog() {
+    // Simultaneous list and recommendation requests can share one public catalog read.
+    catalogInFlight ??= shopperCatalog(false, true).finally(() => { catalogInFlight = undefined; });
+    return catalogInFlight;
+  }
   router.use(authenticate, (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
@@ -110,16 +138,15 @@ export function createCustomerRouter(authenticate) {
   router.get('/catalog', async (req, res) => {
     if (req.query.limit === undefined && req.query.offset === undefined) return res.json(await shopperCatalog());
     const { limit, offset } = pagination(req.query);
-    const catalog = await shopperCatalog(false);
     const { productId, area, category, q, sort, lat, lng, saved } = req.query;
-    const normalized = (value) => String(value ?? '').normalize('NFKC').replace(/[‘’ʻʼ`]/gu, "'").toLowerCase().trim().replace(/\s+/g, ' ');
+    const catalog = productId ? await shopperCatalog(false, false, productId) : await currentCatalog();
     const groups = new Map();
     const byListing = new Map();
     const merchants = new Map(catalog.merchants.map((merchant) => [merchant.id, merchant]));
     const categories = new Map(catalog.categories.map(({ id, name }) => [id, name]));
     const favorites = new Set((req.user.favoriteIds ?? []).map(String));
     for (const item of catalog.products) {
-      const key = JSON.stringify([normalized(item.name), item.categoryId, item.unit]);
+      const key = productKey(item);
       if (!groups.has(key)) groups.set(key, { products: [], offers: [], price: Infinity, distance: Infinity });
       const group = groups.get(key);
       group.products.push(item);
@@ -157,37 +184,53 @@ export function createCustomerRouter(authenticate) {
     if (sort === 'cheapest') matching.sort((a, b) => a.price - b.price);
     if (sort === 'nearest') matching.sort((a, b) => a.distance - b.distance);
     const selected = productId ? matching : matching.slice(offset, offset + limit);
-    function distinctOffers(group) {
-      const seen = new Set();
-      return [...group.offers].sort((a, b) => a.price / a.quantity - b.price / b.quantity).filter((offer) => {
-        const key = offer.branch?.id ?? offer.merchantId;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-    }
-    const productOffers = productId ? selected.flatMap(distinctOffers) : [];
+    const productOffers = productId ? selected.flatMap(({ offers }) => distinctOffers(offers)) : [];
     const offers = productId ? productOffers.slice(offset, offset + limit) : selected.flatMap(({ cheapest, nearest }) =>
       [cheapest, nearest === cheapest ? null : nearest].filter(Boolean));
     const merchantIds = new Set(offers.map(({ merchantId }) => merchantId));
     const total = productId ? productOffers.length : matching.length;
+    const mapOffers = productId && offset === 0 ? productOffers.flatMap(({ id, branch, merchantId, price, quantity }) => {
+      if (!Number.isFinite(branch?.coordinates?.latitude) || !Number.isFinite(branch?.coordinates?.longitude)) return [];
+      return [{ id, branch: branch.name, address: branch.address, coordinates: branch.coordinates,
+        merchant: merchants.get(merchantId).name, unitPrice: price / quantity }];
+    }) : undefined;
     res.json({ ...catalog, products: selected.flatMap((group) => {
-      const offerCount = distinctOffers(group).length;
-      return group.products.map((product) => ({ ...product, offerCount }));
-    }), currentOffers: offers,
+      const offerCount = distinctOffers(group.offers).length;
+      return group.products.map(({ id, name, categoryId, unit }) => ({ id, name, categoryId, unit, offerCount }));
+    }), currentOffers: offers, mapOffers,
       merchants: catalog.merchants.filter(({ id }) => merchantIds.has(id)), total,
       nextOffset: offset + limit < total ? offset + limit : null });
   });
 
   router.get('/recommendations', async (req, res) => {
-    const companies = await Company.find(approvedCompany).distinct('_id');
-    const popular = await Product.find({
-      company: { $in: companies },
-      stock: { $gt: 0 },
-      viewCount: { $gt: 0 },
-    }).select('viewCount').sort({ viewCount: -1, _id: 1 }).limit(recommendationLimit).lean();
-
-    res.json({ recommendations: popular.map(({ _id, viewCount }) => ({ productId: String(_id), viewCount })) });
+    const catalog = await currentCatalog();
+    const inStock = new Set(catalog.currentOffers.map(({ productId }) => productId));
+    const ranked = catalog.products.filter(({ id, viewCount }) => inStock.has(id) && viewCount > 0)
+      .sort((a, b) => b.viewCount - a.viewCount || a.id.localeCompare(b.id));
+    const selected = new Map();
+    for (const product of ranked) {
+      const key = productKey(product);
+      if (!selected.has(key)) selected.set(key, product);
+      if (selected.size === recommendationLimit) break;
+    }
+    const products = catalog.products.filter((product) => selected.has(productKey(product)));
+    const groupById = new Map(products.map((product) => [product.id, productKey(product)]));
+    const offersByGroup = new Map([...selected.keys()].map((key) => [key, []]));
+    for (const offer of catalog.currentOffers) {
+      offersByGroup.get(groupById.get(offer.productId))?.push(offer);
+    }
+    const currentOffers = [...offersByGroup.values()].flatMap((offers) => {
+      const cheapest = distinctOffers(offers);
+      const branches = cheapest.filter(({ branch }) => branch).slice(0, 3);
+      // Keep the minimum price even when a legacy offer has no assigned branch.
+      return [...new Set([cheapest[0], ...branches])];
+    });
+    const merchantIds = new Set(currentOffers.map(({ merchantId }) => merchantId));
+    res.json({
+      recommendations: [...selected.values()].map(({ id, viewCount }) => ({ productId: id, viewCount })),
+      catalog: { products, currentOffers, categories: catalog.categories,
+        merchants: catalog.merchants.filter(({ id }) => merchantIds.has(id)) },
+    });
   });
 
   router.put('/favorites/:id', validate(favoriteInput), async (req, res) => {

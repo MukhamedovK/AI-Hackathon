@@ -19,7 +19,11 @@ const goods = [
   ['Non', 'Non mahsulotlari', 'item', 4500], ['Guruch', 'Oziq-ovqat', 'kg', 16600],
   ['Un', 'Oziq-ovqat', 'kg', 9100], ['Yog‘', 'Oziq-ovqat', 'l', 19200],
 ];
-const batch = 'Synthetic market training v2';
+const legacyBatch = 'Synthetic market training v2';
+const batch = 'Bozor monitoringi v2';
+const branchAddress = 'Bozor ko‘chasi';
+const productDescription = 'Narx va mavjudlik filial bo‘yicha ko‘rsatiladi.';
+const commentText = 'Mahsulot sifatli.';
 const dayMs = 86_400_000;
 const now = new Date();
 const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
@@ -28,8 +32,75 @@ const targetPath = fileURLToPath(new URL('../.env', import.meta.url));
 const command = process.argv[2];
 const apply = command === '--apply';
 const inspect = command === '--inspect';
+const backfill = command === '--backfill-branch-coordinates';
 const safeDirectory = process.argv[3];
-const expectedDb = process.argv[4];
+const expectedDb = backfill ? process.argv[3] : process.argv[4];
+
+// Approximate city centers anchor fictional branch locations within each area.
+const areaCenters = {
+  andijan: [40.783, 72.344], bukhara: [39.774, 64.428], fergana: [40.385, 71.787],
+  jizzakh: [40.115, 67.842], karakalpakstan: [42.462, 59.616], kashkadarya: [38.861, 65.79],
+  khorezm: [41.55, 60.631], namangan: [41.001, 71.668], navoi: [40.084, 65.379],
+  samarkand: [39.654, 66.959], surkhandarya: [37.224, 67.278], syrdarya: [40.49, 68.78],
+  'tashkent-city': [41.312, 69.279], 'tashkent-region': [41.456, 69.617],
+};
+const areaCodes = new Map(areaDefinitions.map(({ code }) => [String(id('area:' + code)), code]));
+
+function branchCoordinates(branchId, areaId) {
+  const code = areaCodes.get(String(areaId));
+  const center = areaCenters[code];
+  if (!center) throw new Error('No synthetic coordinate anchor for area ' + areaId);
+  const [latitude, longitude] = center;
+  const hex = String(branchId);
+  const offset = (part) => (parseInt(part, 16) / 65535 - 0.5) * 0.012;
+  return {
+    latitude: Number((latitude + offset(hex.slice(0, 4))).toFixed(6)),
+    longitude: Number((longitude + offset(hex.slice(4, 8))).toFixed(6)),
+  };
+}
+
+async function backfillBranchCoordinates(Branch) {
+  const missing = { coordinates: null, address: { $in: [branchAddress, 'Synthetic · ' + branchAddress] } };
+  const candidates = await Branch.find(missing).select('company area').lean();
+  const operations = candidates
+    .filter((branch) => branch._id.equals(id('branch:' + branch.company)))
+    .map((branch) => ({
+      updateOne: {
+        filter: { _id: branch._id, area: branch.area, ...missing },
+        update: { $set: { coordinates: branchCoordinates(branch._id, branch.area) } },
+      },
+    }));
+  const result = operations.length ? await Branch.bulkWrite(operations) : null;
+  console.log(JSON.stringify({ syntheticBranchesMissingCoordinates: operations.length,
+    updatedBranchCoordinates: result?.modifiedCount ?? 0 }));
+}
+
+async function cleanSeedLabels({ Branch, Comment, Company, MarketEntry, PriceImport, PriceObservation, Product, User }) {
+  const labels = [
+    [Branch, { address: 'Synthetic · ' + branchAddress }, 'address', branchAddress],
+    [Comment, { text: 'Sintetik namuna · ' + commentText }, 'text', commentText],
+    [Company, { _id: id('company:pending'), name: 'Synthetic · Navro‘z savdo' }, 'name', 'Navro‘z savdo'],
+    [Company, { name: /^Synthetic · Bozor \d+$/, email: /^market-\d+@example\.test$/ }, 'name'],
+    [MarketEntry, { _id: id('external:seller'), name: 'Synthetic · Mustaqil bozor' }, 'name', 'Mustaqil bozor'],
+    [MarketEntry, { _id: id('external:product'), name: 'Synthetic · Import guruchi' }, 'name', 'Import guruchi'],
+    [PriceImport, { source: legacyBatch }, 'source', batch],
+    [PriceObservation, { source: legacyBatch }, 'source', batch],
+    [Product, { description: 'Sintetik narx monitoringi namunasi.' }, 'description', productDescription],
+  ];
+  const userKeys = ['Company-applicant', 'Membership-applicant', 'Import-operator',
+    ...Array.from({ length: 6 }, (_, i) => 'Shopper-' + i),
+    ...Array.from({ length: 10 }, (_, i) => 'Seller-' + i)];
+  labels.push([User, { _id: { $in: userKeys.map((key) => id('user:' + key)) }, firstName: 'Synthetic' }, 'firstName', 'Aziz']);
+  const updated = {};
+  for (const [Model, filter, field, value] of labels) {
+    const update = value === undefined
+      ? [{ $set: { [field]: { $substrCP: ['$' + field, 'Synthetic · '.length, 100] } } }]
+      : { $set: { [field]: value } };
+    const result = await Model.updateMany(filter, update, { updatePipeline: Array.isArray(update) });
+    updated[Model.modelName] = (updated[Model.modelName] ?? 0) + result.modifiedCount;
+  }
+  console.log(JSON.stringify({ cleanedSeedLabels: updated }));
+}
 
 function generate(existing, memberships) {
   const data = Object.fromEntries(models.map((name) => [name, []]));
@@ -40,7 +111,7 @@ function generate(existing, memberships) {
     const _id = id('user:' + key);
     if (!existingIds.has(String(_id))) syntheticUsers.push({
       _id, role, phoneNumber: '+99800' + String(parseInt(String(_id).slice(0, 8), 16) % 10_000_000).padStart(7, '0'),
-      firstName: 'Synthetic', lastName: key, ...extras,
+      firstName: 'Aziz', lastName: key, ...extras,
     });
     return _id;
   }
@@ -53,7 +124,7 @@ function generate(existing, memberships) {
   const pendingCompany = id('company:pending');
   const pendingCeo = user('Company-applicant', 'customer', { company: pendingCompany, companyStatus: 'pending_creation' });
   const retained = new Map(memberships.map((company) => [String(company._id), company]));
-  data.Company.push({ _id: pendingCompany, ceo: pendingCeo, name: 'Synthetic · Navro‘z savdo',
+  data.Company.push({ _id: pendingCompany, ceo: pendingCeo, name: 'Navro‘z savdo',
     email: 'pending@example.test', company_rating: 4.2, approvalStatus: 'pending' });
   retained.delete(String(pendingCompany));
   const seenCeo = new Set();
@@ -71,13 +142,14 @@ function generate(existing, memberships) {
     seenCeo.add(String(ceo));
     const area = data.Area[i % data.Area.length];
     const entry = { _id, ceo, approvalStatus, workers, joinRequests, products: [],
-      name: 'Synthetic · Bozor ' + (i + 1), email: 'market-' + (i + 1) + '@example.test',
+      name: 'Bozor ' + (i + 1), email: 'market-' + (i + 1) + '@example.test',
       company_rating: 4 + (i % 10) / 10 };
     if (_id.equals(id('company:0'))) entry.joinRequests = [...new Map([...joinRequests, joiner].map((key) => [String(key), key])).values()];
     data.Company.push(entry);
     if (approvalStatus !== 'active') continue;
     const branch = id('branch:' + _id);
-    data.Branch.push({ _id: branch, company: _id, area: area._id, name: 'Asosiy filial', address: 'Synthetic · Bozor ko‘chasi' });
+    const coordinates = branchCoordinates(branch, area._id);
+    data.Branch.push({ _id: branch, company: _id, area: area._id, coordinates, name: 'Asosiy filial', address: branchAddress });
     const productKeys = goods.map((_, index) => id('product:' + _id + ':' + index));
     if (i === 0 || data.Product.length === 0) {
       productKeys.push(...favorites.filter((value) => !productKeys.some((key) => key.equals(value))));
@@ -110,19 +182,19 @@ function generate(existing, memberships) {
       }
       data.Product.push({ _id: product, merchant: ceo, company: _id, name, category: categories.get(category),
         branch, unit, price: latestPrice, stock, inventoryManaged: true, rating, viewCount: 18 + j * 3 + i,
-        description: 'Sintetik narx monitoringi namunasi.' });
+        description: productDescription });
       data.BranchStock.push({ product, branch, quantityMilli: stock * 1000 });
       data.Sale.push({ merchant: ceo, product, branch, requestId: randomUUID(),
         quantityMilli: 2000, unit, priceUzs: latestPrice, createdAt: new Date(end - dayMs) });
-      data.Comment.push({ user: shoppers[j % shoppers.length], product, text: 'Sintetik namuna · Mahsulot sifatli.' });
+      data.Comment.push({ user: shoppers[j % shoppers.length], product, text: commentText });
       data.ProductOpen.push({ product, customer: shoppers[j % shoppers.length], countedAt: now });
     }
   }
   const trackedSeller = id('external:seller');
   const trackedProduct = id('external:product');
   data.MarketEntry.push(
-    { _id: trackedSeller, kind: 'merchant', name: 'Synthetic · Mustaqil bozor', active: true, type: 'Market', region: 'Toshkent shahri' },
-    { _id: trackedProduct, kind: 'product', name: 'Synthetic · Import guruchi', active: true, unit: 'kg', categoryId: categories.get('Oziq-ovqat') },
+    { _id: trackedSeller, kind: 'merchant', name: 'Mustaqil bozor', active: true, type: 'Market', region: 'Toshkent shahri' },
+    { _id: trackedProduct, kind: 'product', name: 'Import guruchi', active: true, unit: 'kg', categoryId: categories.get('Oziq-ovqat') },
   );
   for (const [i, price] of [10000, 10400, 13500].entries()) data.PriceObservation.push({
     merchantId: trackedSeller, productId: trackedProduct, date: dateFor(i - 3), price, quantity: 1,
@@ -132,7 +204,10 @@ function generate(existing, memberships) {
   return { data, syntheticUsers, csv: labels.join('\n') + '\n' };
 }
 
-if (!apply && !inspect) throw new Error('Use --inspect or --apply BACKUP_DIRECTORY EXPECTED_DATABASE.');
+if (!apply && !inspect && !backfill) {
+  throw new Error('Use --inspect, --apply BACKUP_DIRECTORY EXPECTED_DATABASE, or --backfill-branch-coordinates EXPECTED_DATABASE.');
+}
+if (backfill && !expectedDb) throw new Error('The exact database name is required.');
 if (apply && (!safeDirectory || !isAbsolute(safeDirectory) || !expectedDb)) {
   throw new Error('An absolute backup directory and exact database name are required.');
 }
@@ -148,9 +223,13 @@ try {
 try {
   const database = mongoose.connection.name;
   const { User, Company } = mongoose.models;
-  if (apply && database !== expectedDb) throw new Error('Database name does not match the approved target.');
+  if ((apply || backfill) && database !== expectedDb) throw new Error('Database name does not match the approved target.');
   const counts = Object.fromEntries(await Promise.all(models.map(async (name) => [name, await mongoose.models[name].countDocuments()])));
   console.log(JSON.stringify({ database, users: await User.countDocuments(), counts }));
+  if (backfill) {
+    await backfillBranchCoordinates(mongoose.models.Branch);
+    await cleanSeedLabels(mongoose.models);
+  }
   if (apply) {
     const diff = relative(fileURLToPath(new URL('../../', import.meta.url)), safeDirectory);
     if (!diff.startsWith('..') && !isAbsolute(diff)) throw new Error('Store backups outside the repository.');

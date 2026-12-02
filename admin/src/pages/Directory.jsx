@@ -3,7 +3,7 @@ import { useFeed } from '../data/useFeed.js'
 import { useState } from 'react'
 import { useDispatch } from 'react-redux'
 import { Edit3, Plus, Search, Star } from 'lucide-react'
-import { commitChange } from '../store.js'
+import { commitChange } from '../redux/dashboardSlice.js'
 import { displayName, regionLabel, tenth, typeLabel, unitLabel } from '../data/uzbek.js'
 import { merchantTypes, units } from '../data/market.js'
 import { Editor, Empty, PageTitle, PanelTitle, Status } from '../components/Common.jsx'
@@ -69,11 +69,11 @@ function DirectoryEditor({ action, item, categories = [], close }) {
   </Editor>
 }
 
-export function Merchants({ db }) {
+export function Merchants() {
   const [search, setSearch] = useState('')
   const [type, setType] = useState('')
   const [editor, setEditor] = useState(null)
-  const feed = useFeed({ kind: 'merchants', q: search, type }, db)
+  const feed = useFeed({ kind: 'merchants', q: search, type })
   const items = feed.rows
 
   return <>
@@ -106,8 +106,9 @@ export function Catalog({ db }) {
   const [search, setSearch] = useState('')
   const [categoryId, setCategoryId] = useState('')
   const [editor, setEditor] = useState(null)
-  const feed = useFeed({ kind: 'products', q: search, category: categoryId }, db)
-  const categories = useFeed({ kind: 'categories' }, db)
+  const [group, setGroup] = useState(null)
+  const feed = useFeed({ kind: 'products', q: search, category: categoryId })
+  const categories = useFeed({ kind: 'categories' })
   const items = feed.rows
   return <>
     <PageTitle title="Katalog" help="Narxlar importida ishlatiladigan mahsulotlar va taqqoslash birliklarini boshqaring.">
@@ -128,18 +129,29 @@ export function Catalog({ db }) {
           <tbody><ScrollBatch items={items} as="tr" columns={5} remote={feed.remote}>{(item) => <tr key={item.id}>
             <td className="font-semibold">{displayName(item)}</td><td>{displayName(db.categories.find(({ id }) => id === item.categoryId))}</td><td>{unitLabel(item.unit)}</td>
             <td><Status>{item.active ? 'Active' : 'Archived'}</Status></td>
-            <td><button className="btn btn-sm btn-ghost" onClick={() => setEditor({ item, action: 'product' })} aria-label={`${displayName(item)} — tahrirlash`}><Edit3 size={16} /></button></td>
+            <td><button className="btn btn-sm btn-ghost" onClick={() => {
+              if (item.listingIds?.length > 1) setGroup(item)
+              else setEditor({ item, action: 'product' })
+            }} aria-label={`${displayName(item)} — tahrirlash`}><Edit3 size={16} /></button></td>
           </tr>}</ScrollBatch></tbody>
         </table></div> : <Empty>Filtrlarga mos mahsulotlar topilmadi.</Empty>}
       </section>
       <section className="surface self-start">
         <PanelTitle title="Toifalar"><button className="btn btn-sm action-secondary" onClick={() => setEditor({ action: 'category' })}><Plus size={16} /> Toifa qo‘shish</button></PanelTitle>
         {categories.rows.length ? <ul className="category-list"><ScrollBatch items={categories.rows} remote={categories.remote}>{(item) => <li key={item.id}>
-          <span><strong>{displayName(item)}</strong><small>{db.products.filter((row) => row.categoryId === item.id).length} ta mahsulot</small></span>
+          <span><strong>{displayName(item)}</strong><small>{(db.productGroups ?? db.products).filter((row) => row.categoryId === item.id).length} ta mahsulot</small></span>
           <button aria-label={`${displayName(item)} — tahrirlash`} className="btn btn-sm btn-ghost" onClick={() => setEditor({ item, action: 'category' })}><Edit3 size={16} /></button>
         </li>}</ScrollBatch></ul> : <Empty>Boshlash uchun toifa qo‘shing.</Empty>}
       </section>
     </div>
+    {group && <Editor title={`${displayName(group)} — sotuvchini tanlang`} close={() => setGroup(null)}>
+      <ul className="category-list"><ScrollBatch items={db.products.filter(({ id }) => group.listingIds.includes(id))}>{(item) => <li key={item.id}>
+        <button className="btn btn-ghost" type="button" onClick={() => {
+          setGroup(null)
+          setEditor({ item, action: 'product' })
+        }}>{displayName(db.merchants.find(({ id }) => id === item.merchantId)) || 'Kuzatuv yozuvi'}</button>
+      </li>}</ScrollBatch></ul>
+    </Editor>}
     {editor && <DirectoryEditor item={editor.item} action={editor.action} categories={db.categories} close={() => setEditor(null)} />}
   </>
 }

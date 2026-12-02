@@ -1,0 +1,54 @@
+import { createAsyncThunk, createSlice, isAnyOf } from '@reduxjs/toolkit'
+import { apiError, companyRequests, repository } from '../data/repository.js'
+import { commitChange, endSession, invalidateDirectory, loadDashboard } from './dashboardSlice.js'
+
+export const loadFeed = createAsyncThunk('feeds/load', async ({ key, offset = 0 }, { signal, getState, requestId, rejectWithValue }) => {
+  const params = JSON.parse(key)
+  try {
+    if (params.kind === 'company-requests') {
+      const { requests: rows, nextOffset } = await companyRequests.list(offset, signal)
+      return { rows, nextOffset }
+    }
+    return await repository.feed({ ...params, offset, limit: 20 }, signal)
+  } catch (error) {
+    // Responses from requests invalidated by an edit or logout have no effect.
+    if (getState().feeds[key]?.requestId !== requestId) return
+    return rejectWithValue(apiError(error))
+  }
+}, {
+  condition: ({ key, offset = 0, force = false }, { getState }) => {
+    const cached = getState().feeds[key]
+    return !cached?.requestId && (force || !cached || (offset > 0 && cached.nextOffset === offset))
+  },
+})
+
+const feeds = createSlice({
+  name: 'feeds',
+  initialState: {},
+  reducers: {},
+  extraReducers: (builder) => {
+    builder
+      .addCase(loadFeed.pending, (state, { meta }) => {
+        const { key, offset = 0 } = meta.arg
+        const entry = state[key] ??= { rows: [], nextOffset: null, total: 0 }
+        entry.requestId = meta.requestId
+        entry.offset = offset
+        entry.error = null
+      })
+      .addCase(loadFeed.fulfilled, (state, { payload, meta }) => {
+        const { key, offset = 0 } = meta.arg
+        if (state[key]?.requestId !== meta.requestId) return
+        const rows = offset ? [...state[key].rows, ...payload.rows] : payload.rows
+        state[key] = { ...payload, rows, offset }
+      })
+      .addCase(loadFeed.rejected, (state, { payload, error, meta }) => {
+        const entry = state[meta.arg.key]
+        if (entry?.requestId !== meta.requestId) return
+        entry.requestId = null
+        entry.error = payload?.message ?? error.message
+      })
+      .addMatcher(isAnyOf(endSession, invalidateDirectory, commitChange.fulfilled, loadDashboard.fulfilled), () => ({}))
+  },
+})
+
+export default feeds.reducer

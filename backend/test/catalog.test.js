@@ -262,6 +262,11 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
   assert.deepEqual(grouped.body.observations, []);
   const detailPage = await request('GET', '/customer/catalog?limit=50&productId=' + product._id, { token: buyer });
   assert.equal(detailPage.body.total, 2);
+  assert.equal(detailPage.body.mapOffers.length, 2);
+  assert.ok(detailPage.body.mapOffers.every(({ coordinates: pin, unitPrice }) =>
+    pin.latitude === coordinates.latitude && pin.longitude === coordinates.longitude && unitPrice === product.price));
+  const laterPage = await request('GET', '/customer/catalog?limit=20&offset=20&productId=' + product._id, { token: buyer });
+  assert.equal(laterPage.body.mapOffers, undefined);
   assert.equal((await request('PUT', '/merchants/me/inventory', {
     token: owner, body: { productId: product._id, branchId: otherBranch.id, quantity: 0 },
   })).status, 200);
@@ -276,12 +281,19 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
   assert.deepEqual(rapidOpens.map(({ status }) => status), [204, 204]);
   assert.equal((await open(product._id, secondBuyer)).status, 204);
   assert.equal((await open(alternateProduct._id, buyer)).status, 204);
-  const ranked = [
-    { productId: product._id, viewCount: 2 },
-    { productId: alternateProduct._id, viewCount: 1 },
-  ];
+  const ranked = [{ productId: product._id, viewCount: 2 }];
   assert.deepEqual(await recommendations(buyer), ranked);
   assert.deepEqual(await recommendations(secondBuyer), ranked);
+  assert.deepEqual(await recommendations(owner), ranked);
+  const extra = await Product.insertMany(['Pear', 'Plum', 'Peach'].map((name) => ({
+    ...listing, name, merchant: product.merchant, company: companyId, branch: branch.id, viewCount: 1,
+  })));
+  const recommendationResponse = await request('GET', '/customer/recommendations', { token: owner });
+  assert.equal(recommendationResponse.body.recommendations.length, 2);
+  assert.equal(recommendationResponse.body.recommendations[0].productId, product._id);
+  assert.ok(recommendationResponse.body.catalog.products.some(({ id }) => id === alternateProduct._id));
+  assert.ok(recommendationResponse.body.catalog.currentOffers.every((offer) => offer.branch.id === branch.id));
+  await Product.deleteMany({ _id: { $in: extra.map(({ _id }) => _id) } });
   await ProductOpen.updateMany({ product: product._id }, { $set: { countedAt: new Date(Date.now() - 31 * 60_000) } });
   assert.equal((await open(product._id, buyer)).status, 204);
   assert.equal((await recommendations(buyer))[0].viewCount, 3);

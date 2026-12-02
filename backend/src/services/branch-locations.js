@@ -4,11 +4,14 @@ import { BranchStock } from '../models/branch-stock.js';
 const branchIdOf = (listing) => listing.branch?._id ?? listing.branch;
 
 export async function listingBranches(listings, session = null) {
+  if (!listings.length) return new Map();
   const stocks = await BranchStock.find({
     product: { $in: listings.map(({ _id }) => _id) }, quantityMilli: { $gt: 0 },
   }).select('product branch').sort('branch').session(session).lean();
-  const branchIds = [...listings.map(branchIdOf).filter(Boolean), ...stocks.map(({ branch }) => branch)];
-  const branches = await Branch.find({ _id: { $in: branchIds } }).select('area company name address coordinates').session(session).lean();
+  const branchIds = [...new Set([...listings.map(branchIdOf).filter(Boolean), ...stocks.map(({ branch }) => branch)].map(String))];
+  const branches = branchIds.length
+    ? await Branch.find({ _id: { $in: branchIds } }).select('area company name address coordinates').session(session).lean()
+    : [];
   const byId = new Map(branches.map((branch) => [String(branch._id), branch]));
   const stocked = new Map();
   for (const row of stocks) {

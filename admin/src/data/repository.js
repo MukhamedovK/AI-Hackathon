@@ -83,7 +83,7 @@ export async function signOut() {
 }
 
 export const companyRequests = {
-  list: async (offset) => (await client.get('/admin/companies/requests', { params: { limit: 20, offset } })).data,
+  list: async (offset, signal) => (await client.get('/admin/companies/requests', { params: { limit: 20, offset }, signal })).data,
   decide: async (id, approved) => client.patch('/admin/companies/requests/' + encodeURIComponent(id), { approved }),
 }
 

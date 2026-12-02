@@ -8,28 +8,28 @@ import { Empty, ExportPrices, OffersTable, PageTitle, PanelTitle } from '../comp
 import { PriceChart } from '../components/PriceChart.jsx'
 
 export function Overview({ db }) {
-  const products = db.products.filter(({ active }) => active)
+  const products = (db.productGroups ?? db.products).filter(({ active }) => active)
   const [selection, setSelection] = useState('')
   const selected = products.find(({ id }) => id === selection) ?? products[0]
   const [range, setRange] = useState(30)
-  const offerFeed = useFeed({ kind: 'offers' }, db)
-  const history = useFeed({ kind: 'history' }, db)
-  const alertFeed = useFeed({ kind: 'alerts', open: '1' }, db)
-  const chart = useFeed(selected ? { kind: 'chart', product: selected.id } : null, db)
-  const offers = offerFeed.rows
-  const latest = history.rows[0]?.date
-  const alerts = alertFeed.rows
+  const overview = useFeed({ kind: 'overview' })
+  const chart = useFeed(selected ? { kind: 'chart', product: selected.id } : null)
+  const { offers = [], latestDate: latest, alerts = [], observationCount = 0,
+    offerCount = 0, alertCount = 0 } = overview.rows[0] ?? {}
   const counts = [
     { title: 'Faol sotuvchilar', value: db.merchants.filter(({ active }) => active).length, detail: `${db.merchants.length} ta ro‘yxatdan o‘tgan savdo nuqtasi`, icon: Store, tone: 'indigo' },
     { title: 'Kuzatilayotgan mahsulotlar', value: products.length, detail: `${db.categories.length} ta toifada`, icon: Boxes, tone: 'blue' },
-    { title: 'Narx kuzatuvlari', value: history.total, detail: `${offerFeed.total} ta amaldagi taklif`, icon: Activity, tone: 'green' },
-    { title: 'Tekshiriladigan ogohlantirishlar', value: alertFeed.total, detail: 'Ochiq yoki tekshirilmoqda', icon: Bell, tone: 'amber' },
+    { title: 'Narx kuzatuvlari', value: observationCount, detail: `${offerCount} ta amaldagi taklif`, icon: Activity, tone: 'green' },
+    { title: 'Tekshiriladigan ogohlantirishlar', value: alertCount, detail: 'Ochiq yoki tekshirilmoqda', icon: Bell, tone: 'amber' },
   ]
 
   return <>
     <PageTitle title="Bozorning umumiy ko‘rinishi" help="Chakana narxlar, sotuvchilar faolligi va tekshirilishi kerak bo‘lgan o‘zgarishlarni kuzating.">
       <Link to="/imports" className="btn btn-primary"><UploadCloud size={18} /> Narxlarni import qilish</Link>
     </PageTitle>
+    {overview.error && <div role="alert" className="alert alert-error mb-4">
+      <span>{overview.error}</span><button type="button" className="btn btn-sm" onClick={overview.retry}>Qayta urinish</button>
+    </div>}
     <div className="summary-strip">
       <span><CalendarDays size={17} /><strong>So‘nggi kuzatuv</strong> {latest ? dateLabel(latest, { month: 'long', day: 'numeric', year: 'numeric' }) : 'Ma’lumot yo‘q'}</span>
       <span className="hidden sm:inline-flex">Narxlar so‘mda</span>

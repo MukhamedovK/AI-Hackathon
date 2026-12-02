@@ -227,4 +227,31 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
   assert.equal(new Set([...firstPage.body.rows, ...secondPage.body.rows].map(({ id }) => id)).size, firstPage.body.total);
   assert.equal((await api('GET', '/feed?limit=100')).status, 400);
   assert.deepEqual((await api('GET', '/snapshot?compact=1')).body.observations, []);
+  const secondCompany = await Company.create({
+    name: 'Second Retailer', email: 'second@example.test', company_rating: 4, ceo: new mongoose.Types.ObjectId(),
+  });
+  const duplicateListing = await Product.create({
+    name: 'verified   APPLES', merchant: secondCompany.ceo, company: secondCompany.id, category: category.id,
+    unit: 'item', stock: 5, price: 12000, description: 'Grouped product test',
+  });
+  await PriceObservation.create({
+    productId: duplicateListing.id, merchantId: secondCompany.id, date, price: 12000, quantity: 1, source: 'Grouped product test', origin: 'listing',
+  });
+  const groups = await api('GET', '/feed?kind=products&q=verified&limit=20');
+  assert.equal(groups.body.rows.length, 1);
+  assert.deepEqual(new Set(groups.body.rows[0].listingIds), new Set([listing.id, duplicateListing.id]));
+  const groupedOffers = await api('GET', '/feed?kind=offers&product=' + duplicateListing.id + '&limit=20');
+  assert.deepEqual(new Set(groupedOffers.body.rows.map(({ merchantId }) => merchantId)), new Set([company.id, secondCompany.id]));
+  const chart = await api('GET', '/feed?kind=chart&product=' + listing.id);
+  assert.deepEqual(new Set(chart.body.rows.map(({ merchantId }) => merchantId)), new Set([company.id, secondCompany.id]));
+  const overview = (await api('GET', '/feed?kind=overview&limit=20')).body.rows[0];
+  const allHistory = (await api('GET', '/feed?kind=history&limit=20')).body;
+  const allOffers = (await api('GET', '/feed?kind=offers&limit=20')).body;
+  const openAlerts = (await api('GET', '/feed?kind=alerts&open=1&limit=20')).body;
+  assert.equal(overview.observationCount, allHistory.total);
+  assert.equal(overview.latestDate, allHistory.rows[0].date);
+  assert.equal(overview.offerCount, allOffers.total);
+  assert.deepEqual(overview.offers, allOffers.rows.slice(0, 6));
+  assert.equal(overview.alertCount, openAlerts.total);
+  assert.deepEqual(overview.alerts, openAlerts.rows.slice(0, 4));
 });

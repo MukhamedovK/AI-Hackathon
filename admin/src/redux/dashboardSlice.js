@@ -1,5 +1,5 @@
-import { configureStore, createAsyncThunk, createSlice } from '@reduxjs/toolkit'
-import { apiError, repository } from './data/repository.js'
+import { createAsyncThunk, createSlice } from '@reduxjs/toolkit'
+import { apiError, repository } from '../data/repository.js'
 
 function operation(name, task, options) {
   return createAsyncThunk(name, async (argument, { rejectWithValue }) => {
@@ -23,6 +23,7 @@ const dashboard = createSlice({
   initialState,
   reducers: {
     endSession: () => initialState,
+    invalidateDirectory: () => initialState,
   },
   extraReducers: (builder) => {
     builder
@@ -57,6 +58,6 @@ const dashboard = createSlice({
   },
 })
 
-export const { endSession } = dashboard.actions
+export const { endSession, invalidateDirectory } = dashboard.actions
 
-export const store = configureStore({ reducer: { dashboard: dashboard.reducer } })
+export default dashboard.reducer

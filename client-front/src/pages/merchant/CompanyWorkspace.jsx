@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { useDispatch } from 'react-redux'
 import { Link, Outlet, useOutletContext } from 'react-router-dom'
 import { Brand } from '../../components/Brand.jsx'
+import { Recommendations } from '../../components/Recommendations.jsx'
 import { companyApi, companyError } from '../../data/repository.js'
 import { logout, restoreSession } from '../../store.js'
 import { CompanyChoice } from './CompanyChoice.jsx'
@@ -135,5 +136,6 @@ export function CompanyOverview() {
       <Link className="btn btn-primary" to="/sotuvchi/mahsulotlar">Mahsulotlar</Link>
     </header>
     <CompanyDetails key={companyId} companyId={companyId} />
+    <Recommendations />
   </>
 }

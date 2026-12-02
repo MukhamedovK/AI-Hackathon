@@ -1,4 +1,5 @@
 import { Category } from '../models/category.js';
+import { Types } from 'mongoose';
 import { Company } from '../models/company.js';
 import { MarketEntry } from '../models/market-entry.js';
 import { PriceImport } from '../models/price-import.js';
@@ -10,6 +11,23 @@ import { listingPrice, listingSource } from './price-monitoring.js';
 import { Area } from '../models/area.js';
 import { listingBranches } from './branch-locations.js';
 
+const normal = (value) => String(value ?? '').normalize('NFKC').replace(/[‘’ʻʼ`]/gu, "'").trim().replace(/\s+/g, ' ').toLowerCase();
+
+function groupProducts(products) {
+  const groups = new Map();
+  for (const item of products) {
+    const key = JSON.stringify([normal(item.name), item.categoryId, item.unit]);
+    if (!groups.has(key)) groups.set(key, { ...item, listingIds: [] });
+    const group = groups.get(key);
+    group.listingIds.push(item.id);
+    group.active ||= item.active;
+  }
+  return [...groups.values()].map((group) => {
+    group.listingIds.sort();
+    return { ...group, id: group.listingIds[0] };
+  });
+}
+
 function entryFields(entry) {
   return entry.kind === 'merchant'
     ? { name: entry.name, type: entry.type, region: entry.region, rating: entry.rating ?? null, active: entry.active }
@@ -17,15 +35,22 @@ function entryFields(entry) {
 }
 
 export async function monitoringDirectory(session = null) {
-  const companies = await Company.find({ ...approvedCompany, _id: { $nin: demoCompanyIds } })
-    .select('name company_rating').session(session).lean();
-  const listings = await Product.find({ company: { $in: companies.map(({ _id }) => _id) } })
-    .select('name branch area location company category unit stock price discount updatedAt')
-    .session(session).lean();
-  const locations = await listingBranches(listings, session);
-  const areas = new Map((await Area.find().select('name').session(session).lean()).map(({ _id, name }) => [String(_id), name]));
-  const entries = await MarketEntry.find().session(session).lean();
-  const allCategories = await Category.find().select('name').session(session).lean();
+  async function readListings() {
+    const companies = await Company.find({ ...approvedCompany, _id: { $nin: demoCompanyIds } })
+      .select('name company_rating').session(session).lean();
+    const listings = await Product.find({ company: { $in: companies.map(({ _id }) => _id) } })
+      .select('name branch area location company category unit stock price discount updatedAt')
+      .session(session).lean();
+    return { companies, listings, locations: await listingBranches(listings, session) };
+  }
+  const readAreas = () => Area.find().select('name').session(session).lean();
+  const readEntries = () => MarketEntry.find().session(session).lean();
+  const readCategories = () => Category.find().select('name').session(session).lean();
+  // A transaction uses one session and must execute its MongoDB operations serially.
+  const [{ companies, listings, locations }, areaRows, entries, allCategories] = session
+    ? [await readListings(), await readAreas(), await readEntries(), await readCategories()]
+    : await Promise.all([readListings(), readAreas(), readEntries(), readCategories()]);
+  const areas = new Map(areaRows.map(({ _id, name }) => [String(_id), name]));
 
   const merchants = new Map();
   const products = new Map();
@@ -73,14 +98,15 @@ export async function monitoringDirectory(session = null) {
     return [{ id, name: demo ? name.replace(/^Demo - /i, '') : name }];
   });
   const byName = (left, right) => left.name.localeCompare(right.name);
+  const sortedProducts = [...products.values()].sort(byName);
   return {
-    merchants: [...merchants.values()].sort(byName), products: [...products.values()].sort(byName),
+    merchants: [...merchants.values()].sort(byName), products: sortedProducts, productGroups: groupProducts(sortedProducts),
     categories: categories.sort(byName), currentOffers,
   };
 }
 
-export async function dashboardSnapshot(compact = false) {
-  const directory = await monitoringDirectory();
+export async function dashboardSnapshot(compact = false, shareRead = false) {
+  const directory = await (shareRead ? readDirectory() : monitoringDirectory());
   if (compact) return { version: 1, ...directory, currentOffers: [], observations: [], reviews: {}, imports: [] };
   const [stored, imports] = await Promise.all([
     PriceObservation.find({
@@ -106,28 +132,47 @@ const serializeObservation = ({ _id, productId, merchantId, date, price, quantit
   id: String(_id), productId: String(productId), merchantId: String(merchantId), date, price, quantity, source,
 });
 
-export async function dashboardFeed(query, { limit, offset }) {
-  const directory = await monitoringDirectory();
+let directoryInFlight;
+function readDirectory() {
+  // Only share overlapping read requests. Writes still obtain their own directory.
+  directoryInFlight ??= monitoringDirectory().finally(() => { directoryInFlight = undefined; });
+  return directoryInFlight;
+}
+
+export async function dashboardFeed(query, { limit, offset }, existingDirectory) {
   const page = (rows, total = rows.length) => ({ rows, total, nextOffset: offset + limit < total ? offset + limit : null });
-  const normal = (value) => String(value ?? '').normalize('NFKC').replace(/[‘’ʻʼ`]/gu, "'").trim().replace(/\s+/g, ' ').toLowerCase();
-  if (['products', 'merchants', 'categories'].includes(query.kind)) {
-    const rows = directory[query.kind].filter((item) => (!query.category || item.categoryId === query.category)
-      && (!query.type || item.type === query.type)
-      && normal(item.name + ' ' + (item.region ?? '')).includes(normal(query.q)));
-    return page(rows.slice(offset, offset + limit), rows.length);
-  }
   if (query.kind === 'imports') {
-    const total = await PriceImport.countDocuments();
-    const rows = await PriceImport.find().sort({ createdAt: -1, _id: -1 }).skip(offset).limit(limit).lean();
+    const [total, rows] = await Promise.all([
+      PriceImport.countDocuments(),
+      PriceImport.find().sort({ createdAt: -1, _id: -1 }).skip(offset).limit(limit).lean(),
+    ]);
     return page(rows.map(({ _id, source, createdAt, added, updated }) => ({
       id: String(_id), source, createdAt: createdAt.toISOString(), added, updated,
     })), total);
   }
+  const directory = existingDirectory ?? await readDirectory();
+  if (query.kind === 'overview') {
+    const [offers, history, alerts] = await Promise.all([
+      dashboardFeed({ kind: 'offers' }, { limit: 6, offset: 0 }, directory),
+      dashboardFeed({ kind: 'history' }, { limit: 1, offset: 0 }, directory),
+      dashboardFeed({ kind: 'alerts', open: '1' }, { limit: 4, offset: 0 }, directory),
+    ]);
+    return page([{ offers: offers.rows, offerCount: offers.total, observationCount: history.total,
+      latestDate: history.rows[0]?.date ?? null, alerts: alerts.rows, alertCount: alerts.total }]);
+  }
+  if (['products', 'merchants', 'categories'].includes(query.kind)) {
+    const entries = query.kind === 'products' ? directory.productGroups : directory[query.kind];
+    const rows = entries.filter((item) => (!query.category || item.categoryId === query.category)
+      && (!query.type || item.type === query.type)
+      && normal(item.name + ' ' + (item.region ?? '')).includes(normal(query.q)));
+    return page(rows.slice(offset, offset + limit), rows.length);
+  }
   const products = new Map(directory.products.map((item) => [item.id, item]));
   const merchants = new Map(directory.merchants.map((item) => [item.id, item]));
   const q = normal(query.q);
+  const selected = directory.productGroups.find(({ listingIds }) => listingIds.includes(query.product));
   const filter = {
-    productId: { $in: [...products.keys()].filter((id) => !query.product || id === query.product) },
+    productId: { $in: query.product ? selected?.listingIds ?? [] : [...products.keys()] },
     merchantId: { $in: [...merchants.keys()].filter((id) => !query.merchant || id === query.merchant) },
   };
   const matches = (row) => filter.productId.$in.includes(row.productId)
@@ -147,7 +192,16 @@ export async function dashboardFeed(query, { limit, offset }) {
     const [rows, total] = await Promise.all([fetchQuery.skip(offset).limit(limit), PriceObservation.countDocuments(filter)]);
     return page(rows.map(serializeObservation), total);
   }
-  const stored = await fetchQuery;
+  const isHistoryOrAlerts = query.kind === 'history' || query.kind === 'alerts';
+  // Search matches the product and merchant names, so it can run after keeping
+  // only the latest observation per pair for the current-offer list.
+  const stored = isHistoryOrAlerts ? await fetchQuery : await PriceObservation.aggregate([
+    { $match: Object.fromEntries(Object.entries(filter).map(([key, { $in }]) =>
+      [key, { $in: $in.map((id) => new Types.ObjectId(id)) }])) },
+    { $sort: { date: -1, _id: 1 } },
+    { $group: { _id: { product: '$productId', merchant: '$merchantId' }, entry: { $first: '$$ROOT' } } },
+    { $replaceWith: '$entry' },
+  ]);
   if (query.kind === 'alerts') {
     const latest = new Map();
     const alerts = [];

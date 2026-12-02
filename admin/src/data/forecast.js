@@ -1,13 +1,14 @@
-import { unitPrice } from './market.js'
+import { productObservations, unitPrice } from './market.js'
 
 function medianOfThree(prices) {
   return [...prices].sort((a, b) => a - b)[1]
 }
 
 export function forecastsFor(db, productId, merchantId) {
+  const observations = productObservations(db, productId)
   return db.merchants.filter(({ id, active }) => active && (!merchantId || id === merchantId))
     .flatMap((merchant) => {
-      const history = db.observations.filter((row) => row.productId === productId && row.merchantId === merchant.id)
+      const history = observations.filter((row) => row.merchantId === merchant.id)
         .sort((a, b) => a.date.localeCompare(b.date))
       if (history.length < 5) return []
       const prices = history.map(unitPrice)

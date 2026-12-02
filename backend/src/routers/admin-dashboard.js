@@ -116,7 +116,7 @@ export function createAdminDashboardRouter(authenticate) {
   const router = Router();
   router.use(authenticate, requireAdmin);
 
-  router.get('/snapshot', async (req, res) => res.json(await dashboardSnapshot(req.query.compact === '1')));
+  router.get('/snapshot', async (req, res) => res.json(await dashboardSnapshot(req.query.compact === '1', true)));
   router.get('/feed', async (req, res) => res.json(await dashboardFeed(req.query, pagination(req.query))));
 
   for (const [path, kind, schema] of [

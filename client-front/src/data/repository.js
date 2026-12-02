@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { catalogIndex } from './catalog.js'
 import { normalizePhone, validateIdentity } from './identity.js'
 
 const tokenKey = 'marketwatch-customer-api-token'
@@ -184,7 +185,10 @@ export const repository = {
     return data
   },
   async recommendations() {
-    return (await api.get('/customer/recommendations')).data.recommendations
+    const { data } = await api.get('/customer/recommendations')
+    const products = data.catalog ? catalogIndex(data.catalog) : []
+    const byListing = new Map(products.flatMap((product) => product.listingIds.map((id) => [id, product])))
+    return [...new Set(data.recommendations.map(({ productId }) => byListing.get(productId)).filter(Boolean))].slice(0, 2)
   },
   async recordProductOpen(productId) {
     await api.post(`/customer/products/${encodeURIComponent(productId)}/open`)

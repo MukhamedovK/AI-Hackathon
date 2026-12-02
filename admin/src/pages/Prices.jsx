@@ -15,9 +15,10 @@ export function Prices({ db }) {
   const [range, setRange] = useState(30)
   const [history, setHistory] = useState(false)
   const productId = query.get('product') ?? ''
-  const selected = db.products.find(({ id }) => id === productId)
-  const feed = useFeed({ kind: history ? 'history' : 'offers', q: search, product: productId, merchant: merchantId }, db)
-  const chart = useFeed(selected ? { kind: 'chart', product: productId, merchant: merchantId } : null, db)
+  const productGroups = db.productGroups ?? db.products
+  const selected = productGroups.find(({ id, listingIds }) => id === productId || listingIds?.includes(productId))
+  const feed = useFeed({ kind: history ? 'history' : 'offers', q: search, product: productId, merchant: merchantId })
+  const chart = useFeed(selected ? { kind: 'chart', product: selected.id, merchant: merchantId } : null)
   const rows = feed.rows
   const chartDb = { ...db, observations: chart.rows }
 
@@ -38,9 +39,9 @@ export function Prices({ db }) {
       <PanelTitle title={history ? 'Kuzatuvlar tarixi' : 'So‘nggi takliflar'} help={`${feed.total} ta mos yozuv`} />
       <div className="filter-bar">
         <label className="input search-field"><Search size={17} /><input placeholder="Mahsulot yoki sotuvchini qidirish" aria-label="Narxlarni qidirish" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
-        <select className="select" value={productId} aria-label="Mahsulot bo‘yicha filtrlash" onChange={(event) => setQuery(event.target.value ? { product: event.target.value } : {})}>
+        <select className="select" value={selected?.id ?? ''} aria-label="Mahsulot bo‘yicha filtrlash" onChange={(event) => setQuery(event.target.value ? { product: event.target.value } : {})}>
           <option value="">Barcha mahsulotlar</option>
-          {db.products.map((item) => <option key={item.id} value={item.id}>{displayName(item)}</option>)}
+          {productGroups.map((item) => <option key={item.id} value={item.id}>{displayName(item)}</option>)}
         </select>
         <select className="select" value={merchantId} aria-label="Sotuvchi bo‘yicha filtrlash" onChange={(event) => setMerchantId(event.target.value)}>
           <option value="">Barcha sotuvchilar</option>

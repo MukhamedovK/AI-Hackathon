@@ -125,6 +125,17 @@ a, button, input, select { -webkit-tap-highlight-color: transparent; }
 .product-heading-main > div > p:last-child { color: var(--muted); margin-top: .38rem; }
 .save-detail[aria-pressed="true"] { color: #15583b; background: #e9f5ec; }
 .product-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.price-map-wrap { padding: 0 1rem 1rem; }
+.product-price-map { height: clamp(18rem, 42vw, 30rem); border-radius: .65rem; isolation: isolate; }
+.price-map-legend { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: .7rem; font-size: .85rem; }
+.price-map-legend span { display: inline-flex; align-items: center; gap: .3rem; }
+.price-map-dot { display: block; width: 100%; height: 100%; border: 2px solid white; border-radius: 50%; box-shadow: 0 1px 5px #0008; }
+.price-map-legend .price-map-dot { width: .75rem; height: .75rem; border: 0; box-shadow: none; }
+.price-map-cheap { background: #168447; }
+.price-map-middle { background: #eab308; }
+.price-map-expensive { background: #dc2626; }
+.price-map-popup-row + .price-map-popup-row { margin-top: .55rem; padding-top: .55rem; border-top: 1px solid #d4ddd6; }
+.price-map-popup-row p { margin: .2rem 0; }
 .panel-heading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: .65rem; padding: 1rem; }
 .panel-heading p { color: var(--muted); font-size: .91rem; margin-top: .32rem; }
 .panel-heading .select { width: auto; }
@@ -172,4 +183,49 @@ a, button, input, select { -webkit-tap-highlight-color: transparent; }
   .product-card-bottom { gap: .3rem; }
   .product-card-bottom strong { font-size: .97rem; }
   .name-fields { gap: .47rem; }
+}
+.recommendations { margin-block: 1.5rem; }
+.recommendations h2 { margin-bottom: .85rem; font-size: 1.25rem; font-weight: 750; }
+.recommendation-list { display: grid; gap: .8rem; }
+.recommendation-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  width: 100%;
+  border: 1px solid #dce7df;
+  border-radius: .85rem;
+  background: #fff;
+}
+.recommendation-product { display: flex; align-items: center; gap: .75rem; padding: .55rem 1.5rem .55rem 1rem; line-height: 1.25; }
+.recommendation-product .product-icon { width: 2.5rem; height: 2.5rem; }
+.recommendation-product h3 { font-size: 1.2rem; font-weight: 750; overflow-wrap: anywhere; }
+.recommendation-product strong, .recommendation-branches strong { color: #246344; }
+.recommendation-product small, .recommendation-branches p { color: #516459; }
+.recommendation-branches { position: relative; min-width: 0; padding: .5rem 1rem .5rem 1.25rem; line-height: 1.25; }
+.recommendation-branches::before, .recommendation-branches li + li::before {
+  content: '';
+  position: absolute;
+  inset: .45rem auto .45rem 0;
+  width: 1px;
+  background: #c7dbce;
+  transform: skewX(-12deg);
+}
+.recommendation-branches h4 { margin-bottom: .25rem; font-weight: 700; font-size: .85rem; color: #246344; }
+.recommendation-branches ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
+.recommendation-branches li { position: relative; padding-inline: .65rem; min-width: 0; overflow-wrap: anywhere; }
+.recommendation-branches li:first-child { padding-inline-start: 0; }
+.recommendation-branches p { font-size: .8rem; }
+.recommendation-branches .recommendation-company { display: flex; align-items: center; gap: .3rem; font-weight: 700; color: #19382a; }
+.recommendation-company svg { flex-shrink: 0; }
+.recommendation-branches li + li::before { inset-block: .25rem; transform: skewX(-8deg); }
+@media (max-width: 760px) {
+  .recommendation-card { grid-template-columns: minmax(0, 1fr); }
+  .recommendation-branches { border-top: 1px solid #dce7df; padding-inline: 1.15rem; }
+  .recommendation-branches::before { display: none; }
+}
+@media (max-width: 430px) {
+  .recommendation-branches ol { grid-template-columns: minmax(0, 1fr); gap: .4rem; }
+  .recommendation-branches li { padding-inline: 0; }
+  .recommendation-branches li + li { border-top: 1px solid #dce7df; padding-top: .4rem; }
+  .recommendation-branches li + li::before { display: none; }
 }

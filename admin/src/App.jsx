@@ -4,7 +4,7 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-route
 import { Activity, Bell, Boxes, Building2, ChevronRight, Database, LayoutDashboard, LineChart, LogOut, Menu, PanelTop, Store, UploadCloud, X } from 'lucide-react'
 import { clearValidationMessage, localizeValidation } from './data/uzbek.js'
 import { apiError, clearAdminSession, restoreAdminSession, signIn, signOut } from './data/repository.js'
-import { endSession, loadDashboard } from './store.js'
+import { endSession, loadDashboard } from './redux/dashboardSlice.js'
 import { Overview } from './pages/Overview.jsx'
 import { Prices } from './pages/Prices.jsx'
 import { Merchants, Catalog } from './pages/Directory.jsx'
@@ -108,8 +108,8 @@ function Dashboard({ onLogout, onAuthRequired }) {
   const current = links.find(({ to }) => to === location.pathname) ?? links[0]
 
   useEffect(() => {
-    if (!isCompanyQueue) dispatch(loadDashboard())
-  }, [dispatch, isCompanyQueue, location.pathname])
+    if (!isCompanyQueue && status === 'idle') dispatch(loadDashboard())
+  }, [dispatch, isCompanyQueue, status])
 
   useEffect(() => {
     if (error?.status === 401) onAuthRequired()
@@ -140,6 +140,8 @@ function Dashboard({ onLogout, onAuthRequired }) {
         </div>
         <div className="flex shrink-0 items-center gap-3">
           <span className="mode-tag mode-live"><Database size={14} />Jonli ma’lumotlar</span>
+          {!isCompanyQueue && db && <button className="btn btn-sm btn-ghost" type="button"
+            disabled={status === 'loading'} onClick={() => dispatch(loadDashboard())}>Yangilash</button>}
           <button className="btn btn-sm btn-ghost" type="button" onClick={onLogout} aria-label="Chiqish"><LogOut size={17} /></button>
         </div>
       </header>

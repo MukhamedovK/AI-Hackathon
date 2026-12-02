@@ -4,7 +4,7 @@ import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'rea
 import { Bookmark, CircleUserRound, Store } from 'lucide-react'
 import { Brand } from './components/Brand.jsx'
 import { catalogIndex } from './data/catalog.js'
-import { restoreSession } from './store.js'
+import { loadRecommendations, restoreSession } from './store.js'
 import { messageFor, repository } from './data/repository.js'
 import { AccountAccess } from './pages/AccountAccess.jsx'
 import { Market, Product, Saved } from './pages/Market.jsx'
@@ -52,13 +52,16 @@ function ShopLayout({ user }) {
     if (!busy && page?.catalog?.nextOffset != null) setRequest({ key, offset: page.catalog.nextOffset, attempt: 0 })
   }, [key, page, busy])
   useEffect(() => {
+    if (pathname === '/' && !search) dispatch(loadRecommendations())
+  }, [dispatch, pathname, search])
+  useEffect(() => {
     if (pathname === '/profil') return
     const controller = new AbortController()
-    repository.catalog({ ...params, offset }, controller.signal).then((result) => {
+    const fetchPage = () => repository.catalog({ ...params, offset }, controller.signal).then((result) => {
       if (controller.signal.aborted) return
       setPage((previous) => {
         if (!offset || previous?.key !== key || !previous.catalog) return { key, offset, attempt: request.attempt, catalog: result }
-        const catalog = { ...result }
+        const catalog = { ...result, mapOffers: result.mapOffers ?? previous.catalog.mapOffers }
         for (const field of ['products', 'currentOffers', 'merchants']) {
           catalog[field] = [...new Map([...previous.catalog[field], ...result[field]].map((item) => [item.id, item])).values()]
         }
@@ -73,7 +76,13 @@ function ShopLayout({ user }) {
       setPage((previous) => ({ key, offset, attempt: request.attempt,
         catalog: previous?.key === key ? previous.catalog : null, error: messageFor(error) }))
     })
-    return () => controller.abort()
+    // Search input updates immediately, but only settled input reaches the database.
+    const timer = params.q && !offset ? setTimeout(fetchPage, 250) : null
+    if (timer === null) fetchPage()
+    return () => {
+      if (timer !== null) clearTimeout(timer)
+      controller.abort()
+    }
   }, [dispatch, params, key, offset, pathname, request.attempt])
 
   return <div className="shop">

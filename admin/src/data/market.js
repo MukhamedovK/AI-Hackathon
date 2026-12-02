@@ -67,8 +67,20 @@ export function detectAlerts(db) {
   return alerts.sort((a, b) => b.current.date.localeCompare(a.current.date) || b.change - a.change)
 }
 
+export function productObservations(db, productId) {
+  const group = db.productGroups?.find(({ listingIds }) => listingIds.includes(productId))
+  const ids = new Set(group?.listingIds ?? [productId])
+  const daily = new Map()
+  for (const row of db.observations) {
+    if (!ids.has(row.productId)) continue
+    const key = JSON.stringify([row.merchantId, row.date])
+    if (!daily.has(key) || unitPrice(row) < unitPrice(daily.get(key))) daily.set(key, row)
+  }
+  return [...daily.values()]
+}
+
 export function chartSeries(db, productId, range, merchantId = '') {
-  const observations = db.observations.filter((item) => item.productId === productId)
+  const observations = productObservations(db, productId)
   if (!observations.length) return []
   const latest = observations.reduce((max, item) => item.date > max ? item.date : max, observations[0].date)
   const start = new Date(latest)

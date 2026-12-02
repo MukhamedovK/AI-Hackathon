@@ -18,7 +18,7 @@ export const loadCatalog = task('customer/catalog', repository.catalog, (_, { ge
   getState().customer.catalogStatus !== 'loading')
 export const loadRecommendations = createAsyncThunk('customer/recommendations', () => repository.recommendations())
 
-export const recordProductOpen = (productId) => async (dispatch, getState) => {
+export const recordProductOpen = (productId) => async (_dispatch, getState) => {
   const user = getState().customer.user
   if (user?.role !== 'customer') return
   try {
@@ -27,7 +27,6 @@ export const recordProductOpen = (productId) => async (dispatch, getState) => {
     // A tracking failure must not interrupt the product page.
     return
   }
-  if (getState().customer.user?.id === user.id) dispatch(loadRecommendations())
 }
 
 export const saveFavorite = task('customer/favorite', repository.favorite, (_, { getState }) =>

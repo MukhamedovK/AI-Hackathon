@@ -1,12 +1,14 @@
 import { ScrollBatch } from '../components/ScrollBatch.jsx'
-import { useEffect, useState } from 'react'
+import { Recommendations } from '../components/Recommendations.jsx'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { Link, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Bookmark, Carrot, Clock3, MapPin, Milk, Package, Search, Star, Store, Wheat } from 'lucide-react'
 import { dateText, distanceKm, matchesRegion, money, number, searchText, selectedRegion, unit } from '../data/catalog.js'
-import { loadRecommendations, recordProductOpen, saveFavorite } from '../store.js'
+import { recordProductOpen, saveFavorite } from '../store.js'
 
 const categoryIcons = { produce: Carrot, staples: Package, dairy: Milk, bakery: Wheat }
+const ProductPriceMap = lazy(() => import('./ProductPriceMap.jsx'))
 
 function ProductIcon({ categoryId }) {
   const Icon = categoryIcons[categoryId] ?? Package
@@ -62,13 +64,8 @@ export function Market() {
 
   const [locating, setLocating] = useState(false)
   const [locationError, setLocationError] = useState('')
-  const { catalog, items, user, location, setLocation, remote } = useOutletContext()
-  const dispatch = useDispatch()
+  const { catalog, items, location, setLocation, remote } = useOutletContext()
   const recommendations = useSelector((state) => state.customer.recommendations)
-  const isCustomer = user.role === 'customer'
-  useEffect(() => {
-    if (isCustomer) dispatch(loadRecommendations())
-  }, [dispatch, isCustomer])
   const categoryId = query.get('toifa') ?? ''
   const text = query.get('q') ?? ''
   const regions = catalog.areas
@@ -92,7 +89,7 @@ export function Market() {
   } else if (order === 'nearest' && location) {
     filtered.sort((a, b) => (a.nearest?.km ?? Infinity) - (b.nearest?.km ?? Infinity))
   } else if (!order && !categoryId && !text && !region) {
-    const ranks = new Map(recommendations.map(({ productId }, index) => [productId, index]))
+    const ranks = new Map(recommendations.flatMap(({ listingIds }, index) => listingIds.map((id) => [id, index])))
     const rank = (item) => Math.min(...item.listingIds.map((id) => ranks.get(id) ?? Infinity))
     filtered.sort((a, b) => rank(a) - rank(b))
   }
@@ -135,6 +132,7 @@ export function Market() {
         <div><dt>Sotuvchilar</dt><dd>{allSellers}</dd></div>
       </dl>
     </section>
+    <Recommendations hidden={Boolean(categoryId || text || region || order)} fetchOnMount={false} />
     <section className="market-results">
       <div className="results-header"><div><h2>Mahsulotlar</h2><p>{catalog.total ?? filtered.length} ta natija</p></div>
         <label className="region-filter"><MapPin size={17} aria-hidden="true" />
@@ -225,7 +223,7 @@ export function Product() {
       </div>
       <SaveButton product={product} large />
     </section>
-    <div>
+    <div className="product-detail-grid">
       <section className="panel">
         <div className="panel-heading">
           <div><h2>Joriy takliflar</h2><p>{catalog.total ?? offers.length} ta taklif</p></div>
@@ -233,6 +231,15 @@ export function Product() {
             onChange={(value) => setQuery(value ? { hudud: value } : {}, { replace: true })} />
         </div>
         <OfferList offers={offers} product={product} remote={remote} />
+      </section>
+      <section className="panel" aria-labelledby="price-map-heading">
+        <div className="panel-heading"><div><h2 id="price-map-heading">Xaritadagi narxlar</h2>
+          <p>Filial narxini ko‘rish uchun belgini bosing.</p></div></div>
+        {catalog.mapOffers?.length
+          ? <Suspense fallback={<p className="muted px-5 pb-5" role="status">Xarita yuklanmoqda…</p>}>
+            <ProductPriceMap offers={catalog.mapOffers} measure={product.unit} />
+          </Suspense>
+          : <p className="muted px-5 pb-5">Bu takliflar uchun filial joylashuvlari kiritilmagan.</p>}
       </section>
     </div>
   </>

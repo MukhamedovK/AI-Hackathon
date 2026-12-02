@@ -1,36 +1,39 @@
-import { useCallback, useEffect, useState } from 'react'
-import { apiError, repository } from './repository.js'
+import { useEffect } from 'react'
+import { useDispatch, useSelector } from 'react-redux'
+import { loadFeed } from '../redux/feedsSlice.js'
 
-export function useFeed(params, revision) {
-  const key = JSON.stringify(params)
-  const [request, setRequest] = useState(null)
-  const [result, setResult] = useState(null)
-  const current = result?.key === key && result?.revision === revision ? result : null
-  const offset = request?.key === key && request?.revision === revision ? request.offset : 0
-  const busy = key !== 'null' && (!current || current.request !== request)
+export function useFeed(params) {
+  const dispatch = useDispatch()
+  const key = params ? JSON.stringify(Object.fromEntries(Object.keys(params).sort()
+    .filter((field) => params[field] != null && params[field] !== '')
+    .map((field) => [field, params[field]]))) : null
+  const cached = useSelector((state) => key ? state.feeds[key] : undefined)
+  const needsLoad = Boolean(key && !cached)
+
   useEffect(() => {
-    if (key === 'null') return
-    const controller = new AbortController()
-    repository.feed({ ...JSON.parse(key), offset, limit: 20 }, controller.signal).then((data) => {
-      if (controller.signal.aborted) return
-      setResult((previous) => ({
-        ...data, key, revision, request,
-        rows: offset && previous?.key === key ? [...previous.rows, ...data.rows] : data.rows,
-      }))
-    }).catch((error) => {
-      if (controller.signal.aborted) return
-      setResult((previous) => ({ key, revision, request,
-        rows: offset ? previous?.rows ?? [] : [], nextOffset: offset || null, error: apiError(error).message }))
-    })
-    return () => controller.abort()
-  }, [key, offset, request, revision])
-  const load = useCallback(() => {
-    if (current?.error || (!busy && current?.nextOffset != null)) {
-      setRequest({ key, revision, offset: current.error ? offset : current.nextOffset })
+    if (!needsLoad) return
+    const fetchPage = () => dispatch(loadFeed({ key }))
+    if (!JSON.parse(key).q) {
+      fetchPage()
+      return
     }
-  }, [current, busy, key, revision, offset])
+    const timer = setTimeout(fetchPage, 250)
+    return () => clearTimeout(timer)
+  }, [dispatch, key, needsLoad])
+
+  const busy = needsLoad || Boolean(cached?.requestId)
+  const hasMore = !cached?.error && cached?.nextOffset != null
+  const load = () => {
+    if (!busy && hasMore) dispatch(loadFeed({ key, offset: cached.nextOffset }))
+  }
+  const retry = () => {
+    if (cached?.error) dispatch(loadFeed({ key, offset: cached.offset, force: true }))
+  }
+  const refresh = () => {
+    if (key) dispatch(loadFeed({ key, force: true }))
+  }
   return {
-    rows: current?.rows ?? [], total: current?.total ?? 0, error: current?.error, retry: load,
-    remote: { hasMore: !current?.error && current?.nextOffset != null, busy, load },
+    rows: cached?.rows ?? [], total: cached?.total ?? 0, error: cached?.error, retry, refresh,
+    remote: { hasMore, busy, load },
   }
 }
