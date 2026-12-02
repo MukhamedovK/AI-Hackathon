@@ -1,0 +1,127 @@
+import { z } from 'zod';
+import { HttpError, validate } from '../http.js';
+import { Area } from '../models/area.js';
+import { Category } from '../models/category.js';
+import { Comment } from '../models/comment.js';
+import { Company } from '../models/company.js';
+import { Product } from '../models/product.js';
+import { ProductOpen } from '../models/product-open.js';
+import { User } from '../models/user.js';
+import { Rating } from '../models/rating.js';
+import { recordListingPrice } from '../services/price-monitoring.js';
+import { createMerchantRouter, nonemptyText, objectId, readId } from './catalog-shared.js';
+
+const productInput = z.strictObject({
+  name: nonemptyText(150),
+  rating: objectId.optional(),
+  stock: z.number().int().nonnegative(),
+  image: nonemptyText(2048).pipe(z.url({ protocol: /^https?$/ })),
+  description: nonemptyText(2000),
+  price: z.number().positive().max(Number.MAX_SAFE_INTEGER),
+  discount: z.number().min(0).max(100).optional(),
+  area: objectId,
+  location: nonemptyText(250).optional(),
+  category: objectId,
+});
+const productUpdate = productInput.partial().extend({
+  discount: productInput.shape.discount.nullable(),
+}).refine((body) => Object.keys(body).length > 0, 'Provide at least one field to update.');
+
+const references = [
+  { path: 'area', select: 'name code', ordered: true },
+  { path: 'category', select: 'name', ordered: true },
+  { path: 'rating', select: 'value', ordered: true },
+];
+
+function ownProduct(req) {
+  return { _id: readId(req, 'Product'), merchant: req.user._id };
+}
+
+async function verifyReferences({ area, category, rating }, merchant, session) {
+  if (area !== undefined && !await Area.exists({ _id: area }).session(session)) {
+    throw new HttpError(400, 'Area does not exist.');
+  }
+  // Write to each linked document to guard against concurrent deletion.
+  if (category !== undefined) {
+    const categoryLink = await Category.updateOne({ _id: category }, { $inc: { __v: 1 } }, { session });
+    if (!categoryLink.matchedCount) throw new HttpError(400, 'Category does not exist.');
+  }
+  if (rating !== undefined) {
+    const ratingLink = await Rating.updateOne({ _id: rating, merchant }, { $inc: { __v: 1 } }, { session });
+    if (!ratingLink.matchedCount) throw new HttpError(400, 'Rating does not exist for this merchant.');
+  }
+}
+
+export function createProductRouter(authenticate) {
+  const router = createMerchantRouter(authenticate);
+
+  router.get('/', async (req, res) => {
+    const products = await Product.find({ merchant: req.user._id })
+      .sort({ createdAt: -1, _id: -1 }).populate(references);
+    res.json({ products });
+  });
+
+  router.post('/', validate(productInput), async (req, res) => {
+    const { _id: merchant, company, companyStatus } = req.user;
+    if (companyStatus !== 'active') throw new HttpError(403, 'An active company membership is required.');
+    const product = await Product.db.transaction(async (session) => {
+      await verifyReferences(req.body, merchant, session);
+      const [created] = await Product.create([{ ...req.body, merchant, company }], { session });
+      const linked = await Company.updateOne(
+        { _id: company, $or: [{ ceo: merchant }, { workers: merchant }] },
+        { $addToSet: { products: created._id } }, { session },
+      );
+      if (!linked.matchedCount) throw new HttpError(403, 'An active company membership is required.');
+      await recordListingPrice(created, session);
+      return created.populate(references);
+    });
+    res.status(201).json({ product });
+  });
+
+  router.get('/:id', async (req, res) => {
+    const product = await Product.findOne(ownProduct(req)).populate(references);
+    if (!product) throw new HttpError(404, 'Product not found.');
+    res.json({ product });
+  });
+
+  router.patch('/:id', validate(productUpdate), async (req, res) => {
+    const filter = ownProduct(req);
+    const { discount, ...fields } = req.body;
+    const update = { $set: fields };
+    if (discount === null) update.$unset = { discount: 1 };
+    else if (discount !== undefined) update.$set.discount = discount;
+
+    const recordsPrice = fields.price !== undefined || fields.stock !== undefined || discount !== undefined;
+    async function save(session) {
+      if (session) await verifyReferences(fields, req.user._id, session);
+      const product = await Product.findOneAndUpdate(filter, update, {
+        returnDocument: 'after',
+        runValidators: true,
+        session,
+      }).populate(references);
+      if (!product) throw new HttpError(404, 'Product not found.');
+      if (recordsPrice) await recordListingPrice(product, session);
+      return product;
+    }
+
+    const changesReferences = fields.area !== undefined || fields.category !== undefined || fields.rating !== undefined;
+    const product = changesReferences || recordsPrice ? await Product.db.transaction(save) : await save();
+    res.json({ product });
+  });
+
+  router.delete('/:id', async (req, res) => {
+    await Product.db.transaction(async (session) => {
+      const product = await Product.findOneAndDelete(ownProduct(req), { session });
+      if (!product) throw new HttpError(404, 'Product not found.');
+      await Comment.deleteMany({ product: product._id }, { session });
+      await ProductOpen.deleteMany({ product: product._id }, { session });
+      await User.updateMany({ favoriteIds: product._id }, { $pull: { favoriteIds: product._id } }, { session });
+      if (product.company) {
+        await Company.updateOne({ _id: product.company }, { $pull: { products: product._id } }, { session });
+      }
+    });
+    res.status(204).end();
+  });
+
+  return router;
+}

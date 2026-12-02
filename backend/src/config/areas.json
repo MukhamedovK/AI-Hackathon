@@ -1,0 +1,125 @@
+[
+  {
+    "code": "andijan",
+    "name": "Andijon viloyati",
+    "aliases": [
+      "Andijon",
+      "Andijan",
+      "Andijan region"
+    ]
+  },
+  {
+    "code": "bukhara",
+    "name": "Buxoro viloyati",
+    "aliases": [
+      "Buxoro",
+      "Bukhara",
+      "Bukhara region"
+    ]
+  },
+  {
+    "code": "fergana",
+    "name": "Farg‘ona viloyati",
+    "aliases": [
+      "Farg‘ona",
+      "Fergana",
+      "Fergana region"
+    ]
+  },
+  {
+    "code": "jizzakh",
+    "name": "Jizzax viloyati",
+    "aliases": [
+      "Jizzax",
+      "Jizzakh",
+      "Jizzakh region"
+    ]
+  },
+  {
+    "code": "karakalpakstan",
+    "name": "Qoraqalpog‘iston Respublikasi",
+    "aliases": [
+      "Qoraqalpog‘iston",
+      "Karakalpakstan",
+      "Republic of Karakalpakstan",
+      "Nukus"
+    ]
+  },
+  {
+    "code": "kashkadarya",
+    "name": "Qashqadaryo viloyati",
+    "aliases": [
+      "Qashqadaryo",
+      "Kashkadarya",
+      "Kashkadarya region"
+    ]
+  },
+  {
+    "code": "khorezm",
+    "name": "Xorazm viloyati",
+    "aliases": [
+      "Xorazm",
+      "Khorezm",
+      "Khorezm region"
+    ]
+  },
+  {
+    "code": "namangan",
+    "name": "Namangan viloyati",
+    "aliases": [
+      "Namangan",
+      "Namangan region"
+    ]
+  },
+  {
+    "code": "navoi",
+    "name": "Navoiy viloyati",
+    "aliases": [
+      "Navoiy",
+      "Navoi",
+      "Navoi region"
+    ]
+  },
+  {
+    "code": "samarkand",
+    "name": "Samarqand viloyati",
+    "aliases": [
+      "Samarqand",
+      "Samarkand",
+      "Samarkand region"
+    ]
+  },
+  {
+    "code": "surkhandarya",
+    "name": "Surxondaryo viloyati",
+    "aliases": [
+      "Surxondaryo",
+      "Surkhandarya",
+      "Surkhandarya region"
+    ]
+  },
+  {
+    "code": "syrdarya",
+    "name": "Sirdaryo viloyati",
+    "aliases": [
+      "Sirdaryo",
+      "Syrdarya",
+      "Syrdarya region"
+    ]
+  },
+  {
+    "code": "tashkent-city",
+    "name": "Toshkent shahri",
+    "aliases": [
+      "Tashkent City"
+    ]
+  },
+  {
+    "code": "tashkent-region",
+    "name": "Toshkent viloyati",
+    "aliases": [
+      "Tashkent region",
+      "Tashkent province"
+    ]
+  }
+]
