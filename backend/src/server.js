@@ -65,8 +65,8 @@ async function start() {
   // Start Express server
   const app = createApp(config);
 
-  const server = app.listen(config.port, '127.0.0.1', () => {
-    console.log(`Backend listening at http://127.0.0.1:${config.port}`);
+  const server = app.listen(config.port, '0.0.0.0', () => {
+    console.log(`Backend listening at http://localhost:${config.port}`);
   });
 
   server.on('error', async (error) => {
