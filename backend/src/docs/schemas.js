@@ -26,7 +26,7 @@ const merchantType = choice('Company', 'Retail chain', 'Market', 'Local shop');
 export const alertStatus = choice('Open', 'Investigating', 'Closed');
 const discount = range(0, 100);
 const stock = { ...number, minimum: 0 };
-const score = range(0, 5);
+export const score = range(0, 5);
 const coordinates = { latitude: range(-90, 90), longitude: range(-180, 180) };
 const companyFields = { name: text(150), email: { ...text(254), format: 'email' }, company_rating: score };
 const productFields = {
@@ -119,13 +119,25 @@ export const schemas = {
     rating: { ...object({ _id: id, value: score }), nullable: true }, ...stamps,
   }, ['_id', 'merchant', 'name', 'stock', 'description', 'price', 'category']),
   CommentInput: strict({ text: text(2000) }),
-  Comment: object({ _id: id, text: string, user: id, product: id, ...stamps }),
+  Comment: object({ _id: id, text: string, user: id, product: id, branch: id, company: id, rating: range(1, 5), ...stamps }),
+  BranchReviewInput: strict({ text: text(2000), rating: range(1, 5) }),
+  BranchReview: object({
+    id, productId: id, branchId: id, text: string, rating: { ...range(1, 5), nullable: true },
+    authorName: string, createdAt: timestamp, isOwn: bool,
+  }),
+  BranchReviewsPage: object({
+    reviews: array(ref('BranchReview')),
+    averageRating: { ...score, nullable: true },
+    reviewCount: int,
+    nextOffset: { ...int, nullable: true },
+  }),
   FavoriteInput: strict({ saved: bool }),
   Coordinates: object(coordinates),
   CatalogProduct: object({ ...listing, offerCount: int, viewCount: int }, Object.keys(listing)),
   CatalogMerchant: object(catalogMerchant),
   CatalogOffer: object({
     ...catalogOffer, branch: { ...object({ ...entity, ...location }, ['id', 'name', 'address']), nullable: true },
+    rating: { ...score, nullable: true }, reviewCount: int,
   }, Object.keys(catalogOffer)),
   CustomerCatalog: object({
     ...catalogCore, areas: array(object({ code: string, name: string })),

@@ -11,6 +11,7 @@ import { ProductOpen } from '../models/product-open.js';
 import { User } from '../models/user.js';
 import { Rating } from '../models/rating.js';
 import { Sale } from '../models/sale.js';
+import { recalculateCompanyRating } from '../services/companies.js';
 import { validStock } from '../services/merchant-inventory.js';
 import { recordListingPrice } from '../services/price-monitoring.js';
 import { createMerchantRouter, nonemptyText, objectId, readId } from './catalog-shared.js';
@@ -146,6 +147,7 @@ export function createProductRouter(authenticate) {
       }
       await BranchStock.deleteMany({ product: product._id }, { session });
       await Comment.deleteMany({ product: product._id }, { session });
+      if (product.company) await recalculateCompanyRating(product.company, session);
       await ProductOpen.deleteMany({ product: product._id }, { session });
       await User.updateMany({ favoriteIds: product._id }, { $pull: { favoriteIds: product._id } }, { session });
       if (product.company) {

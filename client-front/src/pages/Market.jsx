@@ -2,12 +2,13 @@ import { ScrollBatch } from '../components/ScrollBatch.jsx'
 import { Recommendations } from '../components/Recommendations.jsx'
 import { RetailerLogo } from '../components/RetailerLogo.jsx'
 import { findRetailerBrand } from '../data/retailerBrands.js'
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Loading } from '../components/Loading.jsx'
-import { useDispatch } from 'react-redux'
+import { useDispatch, useSelector } from 'react-redux'
 import { Link, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Carrot, Check, Clock3, MapPin, Milk, Package, Search, ShoppingBasket, Star, Store, Wheat } from 'lucide-react'
+import { ArrowLeft, Carrot, Check, Clock3, MapPin, MessageSquare, Milk, Package, Search, ShoppingBasket, Star, Store, Trash2, Wheat } from 'lucide-react'
 import { dateText, distanceKm, matchesRegion, money, number, searchText, selectedRegion, unit } from '../data/catalog.js'
+import { messageFor, repository } from '../data/repository.js'
 import { cartItemKey } from '../data/useShopperCart.js'
 import { recordProductOpen } from '../store.js'
 
@@ -139,26 +140,214 @@ export function Market() {
   </>
 }
 
+function BranchReviews({ offer, onUpdated }) {
+  const user = useSelector((state) => state.customer.user)
+  const canReview = user?.role === 'customer'
+  const [reviews, setReviews] = useState(null)
+  const [summary, setSummary] = useState({ averageRating: offer.rating ?? null, reviewCount: offer.reviewCount ?? 0 })
+  const [nextOffset, setNextOffset] = useState(null)
+  const [offset, setOffset] = useState(0)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [rating, setRating] = useState(5)
+  const [text, setText] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState('')
+  const [deletingId, setDeletingId] = useState(null)
+  const productId = offer.productId
+  const branchId = offer.branch.id
+
+  useEffect(() => {
+    const controller = new AbortController()
+    repository.listBranchReviews(productId, branchId, offset, controller.signal).then(
+      (data) => {
+        if (controller.signal.aborted) return
+        setReviews((prev) => offset === 0 ? data.reviews : [...(prev ?? []), ...data.reviews])
+        setSummary({ averageRating: data.averageRating, reviewCount: data.reviewCount })
+        setNextOffset(data.nextOffset)
+        setLoadingMore(false)
+        setLoadError('')
+      },
+      (error) => {
+        if (controller.signal.aborted) return
+        setLoadingMore(false)
+        setLoadError(messageFor(error))
+      },
+    )
+    return () => controller.abort()
+  }, [productId, branchId, offset])
+
+  async function submitReview(event) {
+    event.preventDefault()
+    const trimmed = text.trim()
+    if (!trimmed) {
+      setSubmitError('Izoh matnini kiriting.')
+      return
+    }
+    setSubmitting(true)
+    setSubmitError('')
+    try {
+      const data = await repository.createBranchReview(productId, branchId, { text: trimmed, rating })
+      setReviews((prev) => [data.review, ...(prev ?? [])])
+      setText('')
+      setRating(5)
+      const count = summary.reviewCount + 1
+      const total = (summary.averageRating ?? 0) * summary.reviewCount + rating
+      setSummary({ averageRating: Math.round((total / count) * 100) / 100, reviewCount: count })
+      onUpdated?.()
+    } catch (error) {
+      setSubmitError(messageFor(error))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function removeReview(review) {
+    setDeletingId(review.id)
+    setSubmitError('')
+    try {
+      await repository.deleteBranchReview(productId, branchId, review.id)
+      const remaining = (reviews ?? []).filter(({ id }) => id !== review.id)
+      setReviews(remaining)
+      const nextCount = Math.max(0, summary.reviewCount - 1)
+      const nextAvg = nextCount && review.rating != null
+        ? Math.round((((summary.averageRating ?? 0) * summary.reviewCount - review.rating) / nextCount) * 100) / 100
+        : null
+      setSummary({ averageRating: nextAvg, reviewCount: nextCount })
+      onUpdated?.()
+    } catch (error) {
+      setSubmitError(messageFor(error))
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
+  return <div className="branch-reviews" aria-label={`${offer.branch.name} izoh va baholari`}>
+    <div className="branch-reviews-summary">
+      <strong>{offer.branch.name} baholari</strong>
+      <span className="muted">
+        {summary.averageRating != null
+          ? `Filial: ${number(summary.averageRating, 1)} / 5 (${summary.reviewCount} ta izoh)`
+          : 'Filial hali baholanmagan'}
+        {offer.merchant.rating !== null && ` · Kompaniya: ${number(offer.merchant.rating, 1)} / 5`}
+      </span>
+    </div>
+
+    {canReview ? <form className="branch-review-form" onSubmit={submitReview}>
+      <div className="branch-star-picker" role="group" aria-label="Filial uchun baho">
+        {[1, 2, 3, 4, 5].map((value) => (
+          <button
+            key={value}
+            type="button"
+            className={`branch-star-btn ${value <= rating ? 'active' : ''}`}
+            aria-label={`${value} yulduz`}
+            aria-pressed={value === rating}
+            onClick={() => setRating(value)}
+          >
+            <Star size={16} fill={value <= rating ? 'currentColor' : 'none'} />
+          </button>
+        ))}
+        <span className="text-sm muted">{rating} / 5</span>
+      </div>
+      <textarea
+        className="textarea textarea-bordered w-full text-sm"
+        rows={2}
+        maxLength={2000}
+        placeholder="Filial va mahsulot sifati haqida izoh yozing…"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        disabled={submitting}
+      />
+      {submitError && <p className="form-error text-sm" role="alert">{submitError}</p>}
+      <div className="flex justify-end">
+        <button className="btn btn-primary btn-sm" type="submit" disabled={submitting}>
+          {submitting ? 'Yuborilmoqda…' : 'Izoh qoldirish'}
+        </button>
+      </div>
+    </form> : <p className="muted text-sm">Izoh va bahoni faqat xaridor hisobi bilan qoldirish mumkin.</p>}
+
+    {loadError ? <p className="form-error text-sm" role="alert">{loadError}</p>
+      : !reviews ? <Loading className="py-3 text-sm">Izohlar yuklanmoqda…</Loading>
+        : reviews.length ? <>
+          <ul className="branch-review-list">
+            {reviews.map((review) => (
+              <li key={review.id} className="branch-review-item">
+                <div className="branch-review-head">
+                  <div>
+                    <strong>{review.authorName}</strong>
+                    {review.rating != null && (
+                      <span className="branch-review-score">
+                        <Star size={13} fill="currentColor" /> {number(review.rating, 1)} / 5
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <time className="text-xs muted" dateTime={review.createdAt}>{dateText(review.createdAt)}</time>
+                    {review.isOwn && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs text-error"
+                        aria-label="Izohni o‘chirish"
+                        disabled={deletingId === review.id}
+                        onClick={() => removeReview(review)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <p className="whitespace-pre-wrap break-words text-sm">{review.text}</p>
+              </li>
+            ))}
+          </ul>
+          {nextOffset != null && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm mt-2"
+              disabled={loadingMore}
+              onClick={() => { setLoadingMore(true); setOffset(nextOffset) }}
+            >
+              {loadingMore ? 'Yuklanmoqda…' : 'Yana izohlarni ko‘rish'}
+            </button>
+          )}
+        </> : <p className="muted text-sm">Hozircha bu filial uchun izohlar yo‘q.</p>}
+  </div>
+}
+
 function OfferList({ offers, product, remote, cart, addToCart }) {
+  const user = useSelector((state) => state.customer.user)
+  const isCustomer = user?.role === 'customer'
+  const [openOfferId, setOpenOfferId] = useState(null)
   if (!offers.length && remote?.busy) return <Loading className="empty-panel">Takliflar yuklanmoqda…</Loading>
   if (!offers.length && remote?.error) return null
   if (!offers.length) return <Empty>Tanlangan hududda narxlar topilmadi.</Empty>
   const selected = new Set(cart.map(({ id }) => id))
   return <ul className="offers"><ScrollBatch items={offers} remote={remote}>{(offer, index) => {
     const inCart = offer.branch?.id && selected.has(cartItemKey(product, offer.branch))
-    return <li key={offer.id}>
-    <OfferShop offer={offer} />
-    <div className="offer-price">
-      {index === 0 && <span className="best-offer">Eng arzon</span>}
-      <strong>{money(offer.unitPrice)}</strong><small>1 {unit(product.unit)} uchun</small>
-      <small>{number(offer.quantity, 3)} {unit(product.unit)}: {money(offer.price)}</small>
-      {offer.branch?.id && <button className={`btn btn-sm mt-2 ${inCart ? 'btn-ghost' : 'btn-outline'}`}
-        type="button" disabled={inCart} onClick={() => addToCart(product, offer)}
-        aria-label={`${offer.merchant.name} · ${offer.branch.name}: ${inCart ? 'Savatda' : 'Savatga qo‘shish'}`}>
-        {inCart ? <Check size={15} /> : <ShoppingBasket size={15} />}{inCart ? 'Savatda' : 'Savatga qo‘shish'}
-      </button>}
-    </div>
-  </li>}}</ScrollBatch></ul>
+    const expanded = isCustomer && openOfferId === offer.id
+    return <li key={offer.id} className="offer-item">
+      <div className="offer-row">
+        <OfferShop offer={offer} />
+        <div className="offer-price">
+          {index === 0 && <span className="best-offer">Eng arzon</span>}
+          <strong>{money(offer.unitPrice)}</strong><small>1 {unit(product.unit)} uchun</small>
+          <small>{number(offer.quantity, 3)} {unit(product.unit)}: {money(offer.price)}</small>
+          <div className="offer-actions">
+            {isCustomer && offer.branch?.id && <button className={`btn btn-sm ${expanded ? 'btn-neutral' : 'btn-ghost'}`}
+              type="button" aria-expanded={expanded}
+              onClick={() => setOpenOfferId((current) => current === offer.id ? null : offer.id)}>
+              <MessageSquare size={15} /> Izohlar{offer.reviewCount ? ` (${offer.reviewCount})` : ''}
+            </button>}
+            {offer.branch?.id && <button className={`btn btn-sm ${inCart ? 'btn-ghost' : 'btn-outline'}`}
+              type="button" disabled={inCart} onClick={() => addToCart(product, offer)}
+              aria-label={`${offer.merchant.name} · ${offer.branch.name}: ${inCart ? 'Savatda' : 'Savatga qo‘shish'}`}>
+              {inCart ? <Check size={15} /> : <ShoppingBasket size={15} />}{inCart ? 'Savatda' : 'Savatga qo‘shish'}
+            </button>}
+          </div>
+        </div>
+      </div>
+      {expanded && offer.branch?.id && <BranchReviews offer={offer} onUpdated={remote?.refresh} />}
+    </li>}}</ScrollBatch></ul>
 }
 
 function OfferShop({ offer }) {
@@ -173,7 +362,8 @@ function OfferShop({ offer }) {
       <p>{merchant.type} · {merchant.region}</p>
       {branch && <p>{branch.name} · {branch.address}</p>}
       <span className="offer-meta"><Clock3 size={14} /> {dateText(offer.date)}
-        {merchant.rating !== null && <><Star size={14} /> {number(merchant.rating, 1)} / 5</>}
+        {offer.rating != null && <><Star size={14} /> Filial: {number(offer.rating, 1)} / 5</>}
+        {merchant.rating !== null && <><Star size={14} /> Kompaniya: {number(merchant.rating, 1)} / 5</>}
       </span>
     </div>
   </Container>

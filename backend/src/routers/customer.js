@@ -2,21 +2,27 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { HttpError, validate } from '../http.js';
 import { Area } from '../models/area.js';
+import { Branch } from '../models/branch.js';
 import { Category } from '../models/category.js';
+import { Comment } from '../models/comment.js';
 import { Company } from '../models/company.js';
 import { ProductOpen } from '../models/product-open.js';
 import { PriceObservation } from '../models/price-observation.js';
 import { Product } from '../models/product.js';
 import { User } from '../models/user.js';
-import { approvedCompany } from '../services/companies.js';
+import { approvedCompany, recalculateCompanyRating } from '../services/companies.js';
 import { listingBranches } from '../services/branch-locations.js';
 import { listingPrice, listingSource } from '../services/price-monitoring.js';
-import { readId } from './catalog-shared.js';
+import { nonemptyText, readId } from './catalog-shared.js';
 import { pagination } from '../pagination.js';
 
 const openCooldownMs = 30 * 60 * 1000;
 const recommendationLimit = 2;
 const favoriteInput = z.strictObject({ saved: z.boolean() });
+const branchReviewInput = z.strictObject({
+  text: nonemptyText(2000),
+  rating: z.number().min(1).max(5),
+});
 const normalized = (value) => String(value ?? '').normalize('NFKC').replace(/[‘’ʻʼ`]/gu, "'").toLowerCase().trim().replace(/\s+/g, ' ');
 const productKey = ({ name, categoryId, unit }) => JSON.stringify([normalized(name), categoryId, unit]);
 const radians = (value) => value * Math.PI / 180;
@@ -73,6 +79,31 @@ async function shopperCatalog(includeHistory = true, includeViews = false, produ
     normalized(listing.name) === normalized(anchor.name) && (listing.unit ?? 'item') === (anchor.unit ?? 'item')) : candidates;
   const listed = new Map(listings.map((listing) => [String(listing._id), listing]));
   const branches = await listingBranches(listings);
+  const reviewStats = new Map();
+  if (listings.length) {
+    const stats = await Comment.aggregate([
+      {
+        $match: {
+          product: { $in: listings.map(({ _id }) => _id) },
+          branch: { $exists: true, $ne: null },
+          rating: { $gte: 1, $lte: 5 },
+        },
+      },
+      {
+        $group: {
+          _id: { product: '$product', branch: '$branch' },
+          average: { $avg: '$rating' },
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+    for (const row of stats) {
+      reviewStats.set(`${row._id.product}:${row._id.branch}`, {
+        rating: Math.round(row.average * 100) / 100,
+        reviewCount: row.count,
+      });
+    }
+  }
   const history = includeHistory ? await PriceObservation.find({
     productId: { $in: listings.map(({ _id }) => _id) },
     $or: [{ origin: 'listing' }, { listing: { $exists: true } }],
@@ -105,6 +136,7 @@ async function shopperCatalog(includeHistory = true, includeViews = false, produ
     if (listing.stock <= 0) continue;
     const { assigned, available } = branches.get(id);
     for (const branch of available.length ? available : [assigned]) {
+      const branchStats = branch ? reviewStats.get(`${id}:${branch._id}`) : null;
       currentOffers.push({
         id: branch ? id + '-' + branch._id : id,
         productId: id,
@@ -113,6 +145,7 @@ async function shopperCatalog(includeHistory = true, includeViews = false, produ
         quantity: 1,
         price: listingPrice(listing),
         date: listing.updatedAt?.toISOString() ?? '',
+        ...(branchStats && { rating: branchStats.rating, reviewCount: branchStats.reviewCount }),
       });
     }
   }
@@ -315,6 +348,101 @@ export function createCustomerRouter(authenticate) {
     });
 
     res.status(204).end();
+  });
+
+  async function resolveProductBranch(req, session = null) {
+    const product = readId(req, 'Product');
+    const branch = readId(req, 'Branch', 'branchId');
+    const listing = await Product.findById(product).select('company').session(session).lean();
+    if (!listing?.company || !await Company.exists({ _id: listing.company, ...approvedCompany }).session(session)) {
+      throw new HttpError(404, 'Product not found.');
+    }
+    if (!await Branch.exists({ _id: branch, company: listing.company }).session(session)) {
+      throw new HttpError(404, 'Branch not found.');
+    }
+    return { product, branch, company: listing.company };
+  }
+
+  function formatReview(doc, viewerId) {
+    const author = doc.user && typeof doc.user === 'object' ? doc.user : null;
+    const authorName = author
+      ? [author.firstName, author.lastName].filter(Boolean).join(' ') || 'Xaridor'
+      : 'Xaridor';
+    const userId = author?._id ?? doc.user;
+    return {
+      id: String(doc._id),
+      productId: String(doc.product),
+      branchId: String(doc.branch),
+      text: doc.text,
+      rating: doc.rating ?? null,
+      authorName,
+      createdAt: doc.createdAt?.toISOString() ?? '',
+      isOwn: String(userId) === String(viewerId),
+    };
+  }
+
+  router.get('/products/:id/branches/:branchId/reviews', async (req, res) => {
+    if (req.user.role !== 'customer') throw new HttpError(403, 'A customer account is required.');
+    const { product, branch } = await resolveProductBranch(req);
+    const filter = { product, branch };
+    const { limit, offset } = pagination(req.query);
+    const [rows, [summary]] = await Promise.all([
+      Comment.find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(offset)
+        .limit(limit + 1)
+        .populate('user', 'firstName lastName')
+        .lean(),
+      Comment.aggregate([
+        { $match: { product, branch, rating: { $gte: 1, $lte: 5 } } },
+        { $group: { _id: null, average: { $avg: '$rating' }, count: { $sum: 1 } } },
+      ]),
+    ]);
+    res.json({
+      reviews: rows.slice(0, limit).map((row) => formatReview(row, req.user._id)),
+      averageRating: summary ? Math.round(summary.average * 100) / 100 : null,
+      reviewCount: summary?.count ?? 0,
+      nextOffset: rows.length > limit ? offset + limit : null,
+    });
+  });
+
+  router.post('/products/:id/branches/:branchId/reviews', validate(branchReviewInput), async (req, res) => {
+    if (req.user.role !== 'customer') throw new HttpError(403, 'A customer account is required.');
+    const result = await Product.db.transaction(async (session) => {
+      const { product, branch, company } = await resolveProductBranch(req, session);
+      await Product.updateOne({ _id: product }, { $inc: { __v: 1 } }, { session, timestamps: false });
+      const [created] = await Comment.create([{
+        text: req.body.text,
+        rating: req.body.rating,
+        product,
+        branch,
+        company,
+        user: req.user._id,
+      }], { session });
+      const companyRating = await recalculateCompanyRating(company, session);
+      await created.populate('user', 'firstName lastName');
+      return {
+        review: formatReview(created.toObject(), req.user._id),
+        companyRating,
+      };
+    });
+    res.status(201).json(result);
+  });
+
+  router.delete('/products/:id/branches/:branchId/reviews/:reviewId', async (req, res) => {
+    if (req.user.role !== 'customer') throw new HttpError(403, 'A customer account is required.');
+    const product = readId(req, 'Product');
+    const branch = readId(req, 'Branch', 'branchId');
+    const reviewId = readId(req, 'Review', 'reviewId');
+    const companyRating = await Product.db.transaction(async (session) => {
+      const deleted = await Comment.findOneAndDelete(
+        { _id: reviewId, product, branch, user: req.user._id },
+        { session },
+      ).lean();
+      if (!deleted) throw new HttpError(404, 'Review not found.');
+      return deleted.company ? recalculateCompanyRating(deleted.company, session) : null;
+    });
+    res.json({ companyRating });
   });
 
   return router;

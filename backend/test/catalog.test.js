@@ -339,6 +339,40 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
   assert.equal(ownComment.status, 201);
   assert.equal((await request('DELETE', commentsPath + '/' + ownComment.body.comment._id, { token: other })).status, 204);
   assert.equal((await request('GET', commentsPath + '/' + ownComment.body.comment._id, { token: other })).status, 404);
+
+  const branchReviewsPath = '/customer/products/' + product._id + '/branches/' + branch.id + '/reviews';
+  const otherBranchReviewsPath = '/customer/products/' + product._id + '/branches/' + otherBranch.id + '/reviews';
+  assert.equal((await request('POST', branchReviewsPath, { token: admin, body: { text: 'Admin test', rating: 5 } })).status, 403);
+  assert.equal((await request('POST', branchReviewsPath, { token: owner, body: { text: 'Merchant test', rating: 5 } })).status, 403);
+  assert.equal((await request('POST', branchReviewsPath, { token: buyer, body: { text: 'Bad score', rating: 6 } })).status, 400);
+  const firstReview = await request('POST', branchReviewsPath, {
+    token: buyer, body: { text: 'Crisp apples at this branch', rating: 5 },
+  });
+  assert.equal(firstReview.status, 201);
+  assert.equal(firstReview.body.review.rating, 5);
+  assert.equal(firstReview.body.review.authorName, 'Ali Karimov');
+  assert.equal(firstReview.body.companyRating, 5);
+  const secondReview = await request('POST', otherBranchReviewsPath, {
+    token: secondBuyer, body: { text: 'Average service here', rating: 3 },
+  });
+  assert.equal(secondReview.status, 201);
+  assert.equal(secondReview.body.companyRating, 4);
+  assert.equal((await Company.findById(companyId)).company_rating, 4);
+  assert.equal((await request('GET', branchReviewsPath, { token: owner })).status, 403);
+  const listedBranchReviews = await request('GET', branchReviewsPath + '?limit=20&offset=0', { token: buyer });
+  assert.equal(listedBranchReviews.status, 200);
+  assert.equal(listedBranchReviews.body.averageRating, 5);
+  assert.equal(listedBranchReviews.body.reviewCount, 1);
+  assert.equal(listedBranchReviews.body.reviews[0].isOwn, true);
+  const reviewedCatalog = await request('GET', '/customer/catalog?limit=50&productId=' + product._id, { token: buyer });
+  const reviewedOffer = reviewedCatalog.body.currentOffers.find((offer) => offer.branch?.id === branch.id);
+  assert.equal(reviewedOffer.rating, 5);
+  assert.equal(reviewedOffer.reviewCount, 1);
+  assert.equal(reviewedCatalog.body.merchants[0].rating, 4);
+  const deletedReview = await request('DELETE', branchReviewsPath + '/' + firstReview.body.review.id, { token: buyer });
+  assert.equal(deletedReview.status, 200);
+  assert.equal(deletedReview.body.companyRating, 3);
+  assert.equal((await Company.findById(companyId)).company_rating, 3);
   assert.equal((await request('GET', productPath, { token: owner })).status, 200);
   assert.deepEqual((await request('GET', '/products', { token: other })).body.products, []);
   assert.equal((await request('GET', productPath, { token: other })).status, 404);

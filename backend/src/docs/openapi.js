@@ -1,4 +1,4 @@
-import { alertStatus, array, choice, id, int, number, object, page, ref, schemas, string, timestamp } from './schemas.js';
+import { alertStatus, array, choice, id, int, number, object, page, ref, schemas, score, string, timestamp } from './schemas.js';
 
 const access = [{ accessToken: [] }];
 const refresh = [{ refreshCookie: [] }];
@@ -147,6 +147,17 @@ customer('put', '/favorites/{id}', 'setFavorite', 'Save or remove a product favo
 });
 customer('post', '/products/{id}/open', 'recordProductOpen', 'Record a product open', {
   scope: 'customer', status: 204, errors: [404], description: 'Repeated opens by the same customer within the cooldown do not count again.',
+});
+customer('get', '/products/{id}/branches/{branchId}/reviews', 'listBranchReviews', 'List reviews for a product at a branch', {
+  scope: 'customer', params: paging, output: ref('BranchReviewsPage'), errors: [404],
+});
+customer('post', '/products/{id}/branches/{branchId}/reviews', 'createBranchReview', 'Leave a comment and rating for a product at a branch', {
+  scope: 'customer', body: 'BranchReviewInput', status: 201,
+  output: object({ review: ref('BranchReview'), companyRating: { ...score, nullable: true } }), errors: [404],
+});
+customer('delete', '/products/{id}/branches/{branchId}/reviews/{reviewId}', 'deleteBranchReview', 'Delete your branch review', {
+  scope: 'customer',
+  output: object({ companyRating: { ...score, nullable: true } }), errors: [404],
 });
 
 const workspace = (method, path, operationId, summary, options) => add(method, '/merchants/me' + path, 'Merchant workspace',

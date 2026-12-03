@@ -194,6 +194,26 @@ export const repository = {
   async recordProductOpen(productId) {
     await api.post(`/customer/products/${encodeURIComponent(productId)}/open`)
   },
+  async listBranchReviews(productId, branchId, offset = 0, signal) {
+    const { data } = await api.get(
+      `/customer/products/${encodeURIComponent(productId)}/branches/${encodeURIComponent(branchId)}/reviews`,
+      { params: { limit: 20, offset }, signal },
+    )
+    return data
+  },
+  async createBranchReview(productId, branchId, payload) {
+    const { data } = await api.post(
+      `/customer/products/${encodeURIComponent(productId)}/branches/${encodeURIComponent(branchId)}/reviews`,
+      payload,
+    )
+    return data
+  },
+  async deleteBranchReview(productId, branchId, reviewId) {
+    const { data } = await api.delete(
+      `/customer/products/${encodeURIComponent(productId)}/branches/${encodeURIComponent(branchId)}/reviews/${encodeURIComponent(reviewId)}`,
+    )
+    return data
+  },
   async merchantWorkspace() {
     return workspaceSnapshot(await api.get('/merchants/me/workspace?compact=1'))
   },

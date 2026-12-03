@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { HttpError } from '../http.js';
+import { Comment } from '../models/comment.js';
 import { Company } from '../models/company.js';
 import { Product } from '../models/product.js';
 import { User } from '../models/user.js';
@@ -121,4 +122,15 @@ export async function migrateLegacyMerchantProfiles() {
     if (changed) migrated++;
   }
   return migrated;
+}
+
+export async function recalculateCompanyRating(companyId, session = null) {
+  if (!companyId) return 0;
+  const [summary] = await Comment.aggregate([
+    { $match: { company: new Types.ObjectId(companyId), rating: { $gte: 1, $lte: 5 } } },
+    { $group: { _id: null, average: { $avg: '$rating' } } },
+  ]).session(session);
+  const company_rating = summary ? Math.round(summary.average * 100) / 100 : 0;
+  await Company.updateOne({ _id: companyId }, { $set: { company_rating } }, { session });
+  return company_rating;
 }
