@@ -3,6 +3,7 @@ import { MapPin, ShoppingBasket, Trash2 } from 'lucide-react'
 import { RetailerLogo } from '../components/RetailerLogo.jsx'
 import { ScrollBatch } from '../components/ScrollBatch.jsx'
 import { money, unit } from '../data/catalog.js'
+import { findDemoRetailerPhone } from '../data/retailerBrands.js'
 
 function CartBranchMap({ branch }) {
   const { latitude, longitude } = branch.coordinates ?? {}
@@ -17,14 +18,15 @@ function CartBranchMap({ branch }) {
 }
 
 export function Cart() {
-  const { cart, removeFromCart } = useOutletContext()
+  const { cart, removeFromCart, user } = useOutletContext()
   return <>
     <header className="page-heading">
       <h1>Savatcha</h1>
       {cart.length > 0 && <p>{cart.length} ta taklif · Savatga qo‘shilgan paytdagi narxlar</p>}
     </header>
-    {cart.length ? <ul className="cart-list"><ScrollBatch items={cart}>{(item) =>
-      <li key={item.id} className="panel cart-card">
+    {cart.length ? <ul className="cart-list"><ScrollBatch items={cart}>{(item) => {
+      const phone = user.role === 'customer' && findDemoRetailerPhone(item.merchant.name)
+      return <li key={item.id} className="panel cart-card">
         <div className="cart-info">
           <p className="product-category">{item.category}</p>
           <h2><Link className="cart-product-link" to={`/mahsulot/${encodeURIComponent(item.productId)}`}>{item.name}</Link></h2>
@@ -32,7 +34,9 @@ export function Cart() {
           <div className="cart-shop">
             <RetailerLogo name={item.merchant.name} />
             <div><strong>{item.merchant.name}</strong><p>{item.branch.name}</p>
-              <p className="muted">{[item.branch.address, item.merchant.region].filter(Boolean).join(' · ')}</p></div>
+              <p className="muted">{[item.branch.address, item.merchant.region].filter(Boolean).join(' · ')}</p>
+              {phone && <p>Demo telefon <strong className="whitespace-nowrap">{phone}</strong></p>}
+            </div>
           </div>
           <button className="btn btn-ghost btn-sm cart-remove" type="button" onClick={() => removeFromCart(item.id)}
             aria-label={`${item.name} · ${item.merchant.name} · ${item.branch.name}: savatdan olib tashlash`}>
@@ -40,7 +44,8 @@ export function Cart() {
           </button>
         </div>
         <CartBranchMap branch={item.branch} />
-      </li>}</ScrollBatch></ul>
+      </li>
+    }}</ScrollBatch></ul>
       : <div className="empty-panel">
         <ShoppingBasket size={28} aria-hidden="true" />
         <p>Savatchangiz bo‘sh.</p><Link to="/" className="btn btn-primary">Mahsulotlarni ko‘rish</Link>

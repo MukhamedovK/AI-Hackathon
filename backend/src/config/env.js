@@ -11,6 +11,8 @@ export function loadConfig(env = process.env) {
     JWT_ACCESS_SECRET: accessSecret,
     ADMIN_ENROLLMENT_SECRET: adminEnrollmentSecret,
     MONITORING_AGENT_TOKEN: monitoringAgentToken,
+    MARKETGUARD_API_URL: marketguardUrl,
+    MARKETGUARD_API_KEY: marketguardKey,
     CORS_ORIGINS: rawOrigins = 'http://localhost:5173,http://localhost:5174',
   } = env;
 
@@ -32,6 +34,10 @@ export function loadConfig(env = process.env) {
   if (monitoringAgentToken !== undefined && (typeof monitoringAgentToken !== 'string' || monitoringAgentToken.length < 32)) {
     invalid.push('MONITORING_AGENT_TOKEN');
   }
+  if (marketguardUrl || marketguardKey) {
+    if (!isHttpOrigin(marketguardUrl)) invalid.push('MARKETGUARD_API_URL');
+    if (typeof marketguardKey !== 'string' || marketguardKey.length < 32) invalid.push('MARKETGUARD_API_KEY');
+  }
   if (invalid.length) {
     throw new Error('Missing or invalid environment settings: ' + invalid.join(', '));
   }
@@ -43,6 +49,7 @@ export function loadConfig(env = process.env) {
     accessSecret: new TextEncoder().encode(accessSecret),
     adminEnrollmentSecret,
     monitoringAgentToken,
+    marketguard: marketguardUrl && marketguardKey ? { url: marketguardUrl, key: marketguardKey } : undefined,
     corsOrigins,
   };
 }

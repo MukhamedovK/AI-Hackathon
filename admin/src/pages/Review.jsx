@@ -10,6 +10,8 @@ import { commitChange, previewImport, reviewAlert } from '../redux/dashboardSlic
 import { Empty, FeedState, PageTitle, PanelTitle, Status } from '../components/Common.jsx'
 import { Loading } from '../components/Loading.jsx'
 import { BranchPriceHistory } from '../components/BranchPriceHistory.jsx'
+import { MarketGuardScan } from '../components/MarketGuardScan.jsx'
+import { CompetitionSignals } from '../components/CompetitionSignals.jsx'
 
 const statuses = ['Open', 'Investigating', 'Closed']
 
@@ -20,6 +22,7 @@ export function Alerts() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const feed = useFeed({ kind: 'alerts', status: status === 'All' ? undefined : status })
+  const signals = useFeed({ kind: 'competition-signals' })
   const visible = feed.rows
   const focusId = query.get('focus')
   const selected = visible.find((alert) => alert.id === focusId)
@@ -43,8 +46,11 @@ export function Alerts() {
 
   return <>
     <PageTitle title="Narx ogohlantirishlari" help="Aniqlangan narx o‘zgarishlarini filial bo‘yicha tekshiring.">
-      <button className="btn btn-outline" type="button" disabled={feed.remote.busy} onClick={feed.refresh}>Yangilash</button>
+      <button className="btn btn-outline" type="button" disabled={feed.remote.busy || signals.remote.busy}
+        onClick={() => { feed.refresh(); signals.refresh() }}>Yangilash</button>
     </PageTitle>
+    <CompetitionSignals feed={signals} />
+    <MarketGuardScan />
     <div className="catalog-grid">
       <section className="surface min-w-0">
         <PanelTitle title="Ogohlantirishlar ro‘yxati" help={`${feed.total} ta mos kuzatuv`}>
@@ -87,7 +93,7 @@ export function Alerts() {
                 {asMoney(price)} <small>{dateLabel(observedAt)}</small>
               </li>)}</ul>
           </div>}
-          <p className="mb-4 text-sm text-muted">{focus.reason}</p>
+          <p className="mb-4 text-sm text-muted">{/^Demo ogohlantirishi\./iu.test(focus.reason ?? '') ? 'Sintetik ma’lumot' : focus.reason}</p>
           <label className="field">Tekshiruv holati
             <select className="select" value={focus.status} disabled={busy} onChange={(event) => review(event.target.value)}>
               {statuses.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}

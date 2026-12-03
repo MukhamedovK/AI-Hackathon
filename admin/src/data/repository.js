@@ -101,6 +101,15 @@ export function apiError(error) {
   return { message, status }
 }
 
+function isCompetitionSignal(row) {
+  return Array.isArray(row?.branches) && row.branches.length > 0
+    && row.branches.every((branch) => typeof branch?.id === 'string')
+    && ['review', 'local-increase', 'insufficient'].includes(row.status)
+    && (row.status !== 'review' || (Array.isArray(row.localSellers) && row.localSellers.length > 0))
+    && (row.status !== 'local-increase' || (Array.isArray(row.localIncreases)
+      && row.localIncreases.length > 0 && row.localIncreases.every((seller) => typeof seller?.name === 'string')))
+}
+
 function snapshot({ data }) {
   if (data?.version !== 1 || !['merchants', 'categories', 'products', 'observations', 'currentOffers', 'imports']
     .every((key) => Array.isArray(data[key]))
@@ -113,7 +122,15 @@ function snapshot({ data }) {
 const collections = { merchant: 'merchants', product: 'products', category: 'categories' }
 export const repository = {
   load: async () => snapshot(await client.get('/admin/snapshot', { params: { compact: 1 } })),
-  feed: async (params, signal) => (await client.get('/admin/feed', { params, signal })).data,
+  feed: async (params, signal) => {
+    const { data } = await client.get('/admin/feed', { params, signal })
+    // Older backends may return ordinary price rows for an unknown feed kind.
+    if (params.kind === 'competition-signals' && (!Array.isArray(data?.rows) || !data.rows.every(isCompetitionSignal))) {
+      throw new Error('Server raqobat signallari uchun mos javob qaytarmadi.')
+    }
+    return data
+  },
+  scanMarketGuard: async (params) => (await client.post('/admin/marketguard/analyze', params, { timeout: 38_000 })).data,
   reviewAlert: async ({ id, status }) => {
     const { data } = await client.patch('/admin/alerts/' + encodeURIComponent(id) + '?compact=1', { status })
     return data.alert ?? { id, status }

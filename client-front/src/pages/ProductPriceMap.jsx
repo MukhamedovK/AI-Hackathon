@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { divIcon, layerGroup, map, marker, tileLayer } from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { money, unit } from '../data/catalog.js'
-import { findRetailerBrand } from '../data/retailerBrands.js'
+import { findDemoRetailerPhone, findRetailerBrand } from '../data/retailerBrands.js'
 
 const bands = [
   { key: 'cheap', label: 'Arzon' },
@@ -10,7 +10,7 @@ const bands = [
   { key: 'expensive', label: 'Qimmat' },
 ]
 
-export default function ProductPriceMap({ offers, measure }) {
+export default function ProductPriceMap({ offers, measure, showDemoContact }) {
   const element = useRef(null)
 
   useEffect(() => {
@@ -56,6 +56,12 @@ export default function ProductPriceMap({ offers, measure }) {
           address.textContent = offer.address
           line.append(address)
         }
+        const phone = showDemoContact && !website && findDemoRetailerPhone(offer.merchant)
+        if (phone) {
+          const contact = document.createElement('p')
+          contact.textContent = 'Demo telefon ' + phone
+          line.append(contact)
+        }
         popup.append(line)
       }
       const cheapest = local.reduce((best, offer) => offer.unitPrice < best.unitPrice ? offer : best)
@@ -68,7 +74,7 @@ export default function ProductPriceMap({ offers, measure }) {
     }
     picker.fitBounds([...locations.values()].map(({ point }) => point), { maxZoom: 15, padding: [28, 28] })
     return () => picker.remove()
-  }, [offers, measure])
+  }, [offers, measure, showDemoContact])
 
   return <div className="price-map-wrap">
     <div ref={element} className="product-price-map" role="region" aria-label="Mahsulot narxlari xaritasi" />

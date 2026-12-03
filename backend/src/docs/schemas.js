@@ -192,15 +192,30 @@ export const schemas = {
   BranchObservationInput: strict(branchObservationFields),
   BranchObservation: object({ id, companyId: id, date, ...branchObservationFields }),
   AlertInput: strict({ previousObservationId: id, currentObservationId: id, reason: text(2000) }),
+  MarketGuardScanInput: strict({ productId: id, branchId: id,
+    limit: { ...int, minimum: 1, maximum: 50, default: 25 }, offset: { ...int, maximum: 100000, default: 0 } }, []),
+  MarketGuardScan: object({
+    summary: object({ examined: int, analyzed: int, insufficientHistory: int, mlScored: int, alertsCreated: int, alertsExisting: int }),
+    results: array(object({ observationId: id, product: string, branch: string, currentPrice: number, previousPrice: number,
+      baseline: { ...number, nullable: true }, risk: choice('high', 'medium', 'low', 'review', 'unknown'),
+      alertId: { ...id, nullable: true } })),
+    nextOffset: { ...int, nullable: true },
+  }),
   AlertReviewInput: strict({ status: alertStatus }),
   Alert: object(alertFields),
+  CompetitionSignal: object({
+    id, product: string, startDate: date, endDate: date, chainCount: int, minChange: number, maxChange: number,
+    branches: array(object({ id, day: date, merchant: string, name: string, change: number })),
+    localSellers: array(string), localIncreases: array(object({ name: string, change: number })),
+    status: choice('review', 'insufficient', 'local-increase'), synthetic: { type: 'boolean' },
+  }),
   AlertDetail: object({
     ...alertFields, description: string, priceHistory: array(pricePoint), category: string, region: string,
   }, Object.keys(alertFields)),
   AdminFeed: object({
     rows: {
       anyOf: ['AdminOverview', 'AdminProductGroup', 'AdminMerchant', 'NamedItem', 'AdminPrice',
-        'AdminImport', 'Alert', 'AlertDetail', 'BranchOption', 'BranchObservation'].map((name) => array(ref(name))),
+        'AdminImport', 'Alert', 'CompetitionSignal', 'AlertDetail', 'BranchOption', 'BranchObservation'].map((name) => array(ref(name))),
     },
     total: int, nextOffset: { ...int, nullable: true },
   }, ['rows']),

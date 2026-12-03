@@ -11,6 +11,7 @@ import { listingPrice, listingSource } from './price-monitoring.js';
 import { Area } from '../models/area.js';
 import { listingBranches } from './branch-locations.js';
 import { alertDetails, alertFeed, branchHistory, branchOptions } from './alerts.js';
+import { competitionFeed } from './competition-signals.js';
 import { HttpError } from '../http.js';
 import { objectId } from '../routers/catalog-shared.js';
 
@@ -145,6 +146,7 @@ function readDirectory() {
 export async function dashboardFeed(query, { limit, offset }, existingDirectory) {
   const page = (rows, total = rows.length) => ({ rows, total, nextOffset: offset + limit < total ? offset + limit : null });
   if (query.kind === 'alerts') return alertFeed(query, { limit, offset });
+  if (query.kind === 'competition-signals') return competitionFeed({ limit, offset });
   if (query.kind === 'branch-prices' && !query.group) return branchHistory(query, { limit, offset });
   if (query.kind === 'alert-detail') {
     if (!objectId.safeParse(query.focus).success) throw new HttpError(400, 'Invalid alert ID.');

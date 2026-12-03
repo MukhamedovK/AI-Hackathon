@@ -57,7 +57,7 @@ async function diversifyAlerts() {
     })));
     const result = await createAlert({
       previousObservationId: String(ids[0]), currentObservationId: String(ids[1]),
-      reason: 'Demo ogohlantirishi. Turli savdo nuqtalarida narx o‘zgarishini tekshirish uchun yaratilgan misol.',
+      reason: 'Sintetik ma’lumot',
     });
     return { brand, source: result.alert.current.source, added: result.created };
   }));

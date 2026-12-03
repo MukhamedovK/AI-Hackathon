@@ -33,6 +33,10 @@ The static datasets in the two frontends are demo fixtures. Their synthetic pric
 
 ## Branch Price Monitoring
 
+- `POST /api/admin/marketguard/analyze` runs MarketGuard for an authenticated administrator. The monitoring token can run the same scan through `POST /api/monitoring/analyze`. Accepts optional `productId`, `branchId`, `limit` (1–50, default 25) and `offset`. Use the returned `nextOffset` to continue. The backend calculates branch-scoped inputs from MongoDB and saves flagged observations as deduplicated alerts.
+- Set `MARKETGUARD_API_URL` to the Python service origin and `MARKETGUARD_API_KEY` to the same secret configured in that service. Both settings are server-side. The admin UI calls the Express route from **Ogohlantirishlar**.
+- The public MarketWatch API is `https://ai-hackathon-backend-a5ic.onrender.com/api`. Use that address for the admin UI or the monitoring agent. Set `MARKETGUARD_API_URL` to the separate Python service origin.
+
 - `GET /api/monitoring/branch-prices?productId=...&branchId=...&limit=20&offset=0` returns observations newest first, with `nextOffset`. The product and branch filters are optional. The optional `since` filter accepts an ISO timestamp for incremental reads.
 - `POST /api/monitoring/alerts` accepts `{ "previousObservationId": "...", "currentObservationId": "...", "reason": "..." }`. Both observations must belong to the same product and branch. The backend calculates the unit-price change. Repeating a submission for the same current observation returns the existing alert and preserves its review status.
 - The monitoring routes require `Authorization: Bearer <MONITORING_AGENT_TOKEN>`. Keep the token in the server and agent deployments. These routes are disabled when the token is unset. The agent itself runs separately.

@@ -16,6 +16,7 @@ export const loadDashboard = operation('dashboard/load', repository.load, {
 })
 export const commitChange = operation('dashboard/commit', repository.commit)
 export const reviewAlert = operation('dashboard/reviewAlert', repository.reviewAlert)
+export const scanMarketGuard = operation('dashboard/scanMarketGuard', repository.scanMarketGuard)
 export const previewImport = operation('dashboard/preview', repository.preview)
 
 const initialState = { db: null, status: 'idle', error: null, loadRequest: null, commitRequest: null }

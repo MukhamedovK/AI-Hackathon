@@ -3,13 +3,14 @@ import { Router } from 'express';
 import { HttpError, validate } from '../http.js';
 import { pagination } from '../pagination.js';
 import { alertInput, branchHistory, createAlert } from '../services/alerts.js';
+import { marketguardScanInput, scanMarketPrices } from '../services/marketguard.js';
 
 export async function postAlert(req, res) {
   const { alert, created } = await createAlert(req.body);
   res.status(created ? 201 : 200).json({ alert });
 }
 
-export function createMonitoringRouter(secret) {
+export function createMonitoringRouter(secret, marketguard) {
   const router = Router();
   const digest = (value) => createHash('sha256').update(value).digest();
   const expected = secret ? digest(secret) : null;
@@ -22,5 +23,8 @@ export function createMonitoringRouter(secret) {
   });
   router.get('/branch-prices', async (req, res) => res.json(await branchHistory(req.query, pagination(req.query))));
   router.post('/alerts', validate(alertInput), postAlert);
+  router.post('/analyze', validate(marketguardScanInput), async (req, res) => {
+    res.json(await scanMarketPrices(marketguard, req.body, req.get('host')));
+  });
   return router;
 }

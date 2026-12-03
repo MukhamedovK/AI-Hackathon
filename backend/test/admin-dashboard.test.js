@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { test } from 'node:test';
 import argon2 from 'argon2';
 import mongoose from 'mongoose';
@@ -70,9 +71,38 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
   });
 
   const monitoringAgentToken = randomUUID() + randomUUID();
+  const liveModel = process.env.MARKETWATCH_TEST_MARKETGUARD_URL;
+  const modelKey = liveModel ? process.env.MARKETWATCH_TEST_MARKETGUARD_KEY : randomUUID() + randomUUID();
+  let marketguard;
+  const submitted = [];
+  if (liveModel) {
+    assert.equal(new URL(liveModel).hostname, '127.0.0.1');
+    assert.ok(modelKey?.length >= 32);
+    marketguard = { url: liveModel, key: modelKey };
+  } else {
+    const model = createServer(async (req, res) => {
+      if (req.url !== '/analyze' || req.headers['x-marketguard-key'] !== modelKey) {
+        res.writeHead(401).end();
+        return;
+      }
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const { offers } = JSON.parse(Buffer.concat(chunks));
+      submitted.push(...offers);
+      res.end(JSON.stringify({ status: 'completed', offers: offers.map((offer, index) => ({
+        index, status: 'analyzed', analyses: { price_monitor: {
+          status: 'analyzed', risk_level: 'high', baseline_price: 12000, increase_pct: 150,
+        }, ...(offer.anomaly_baseline_rows && { anomaly: { is_anomaly: false, anomaly_score: 0 } }) },
+      })) }));
+    }).listen(0, '127.0.0.1');
+    await once(model, 'listening');
+    t.after(() => new Promise((resolve) => model.close(resolve)));
+    marketguard = { url: 'http://127.0.0.1:' + model.address().port, key: modelKey };
+  }
   const server = createApp({
     secureCookies: false, accessSecret: new Uint8Array(32).fill(91), corsOrigins: [],
     monitoringAgentToken,
+    marketguard,
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise((resolve) => server.close(resolve)));
@@ -303,4 +333,108 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
   assert.deepEqual(productWithHistory.priceHistory.map(({ price }) => price), [18000, 19000, 20000, 21000, 22000]);
   const updatedDetails = (await api('GET', '/feed?kind=alert-detail&focus=' + alert.id)).body.rows[0];
   assert.deepEqual(updatedDetails.priceHistory.map(({ price }) => price), [18000, 19000, 20000, 21000, 22000]);
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  await BranchPriceObservation.insertMany(Array.from({ length: 16 }, (_, index) => {
+    const day = today.getTime() - (index + 1) * 86_400_000;
+    return [branchId, secondBranchId].map((branch, peerIndex) => ({
+      branchId: branch, productId: stock.productId, companyId: company.id,
+      observedAt: new Date(day + (peerIndex + 1) * 3_600_000),
+      price: peerIndex ? 12000 : 12100 + index * 10, quantity: 1, source: 'MarketGuard test',
+    }));
+  }).flat());
+  assert.equal((await request('PATCH', '/products/' + stock.productId, { price: 30000 }, merchantToken)).status, 200);
+  const listingHistoryDate = new Date(today.getTime() - 17 * 86_400_000);
+  const duplicateDay = new Date(today.getTime() - 86_400_000);
+  await Product.updateOne({ _id: stock.productId }, { $set: { priceHistory: [
+    { price: 12500, observedAt: listingHistoryDate },
+    { price: 99999, observedAt: duplicateDay },
+    { price: 30000, observedAt: today },
+  ] } });
+  const scan = { productId: stock.productId, branchId: secondBranchId, limit: 1 };
+  assert.equal((await request('POST', '/admin/marketguard/analyze', scan, merchantToken)).status, 403);
+  const analyzed = await api('POST', '/marketguard/analyze', scan);
+  assert.equal(analyzed.status, 200);
+  assert.equal(analyzed.body.summary.alertsCreated, 1);
+  assert.equal(analyzed.body.summary.mlScored, 1);
+  assert.equal(analyzed.body.results[0].baseline, 12000);
+  assert.equal(analyzed.body.results[0].currentPrice, 30000);
+  if (!liveModel) {
+    assert.equal(submitted[0].branch_id, secondBranchId);
+    assert.ok(submitted[0].anomaly_baseline_rows.length >= 10);
+    assert.deepEqual(submitted[0].history.find(({ date }) => date === listingHistoryDate.toISOString().slice(0, 10)),
+      { date: listingHistoryDate.toISOString().slice(0, 10), price: 12500 });
+    assert.deepEqual(submitted[0].history.slice(-6).map(({ price }) => price), Array(6).fill(12000));
+  }
+  const flagged = await Alert.findById(analyzed.body.results[0].alertId).lean();
+  assert.equal(String(flagged.branchId), secondBranchId);
+  assert.match(flagged.reason, /MarketGuard AI/);
+  const retry = await request('POST', '/monitoring/analyze', scan, monitoringAgentToken);
+  assert.equal(retry.body.summary.alertsExisting, 1);
+  assert.equal(await Alert.countDocuments(), 2);
+});
+
+test('competition signals require observed independent prices across the window', {
+  skip: !uri && 'Set MARKETWATCH_TEST_REPLICA_URI to a local replica set',
+}, async (t) => {
+  assert.equal(new URL(uri).hostname, '127.0.0.1');
+  const dbName = 'marketwatch_competition_test_' + randomUUID().replaceAll('-', '');
+  await mongoose.connect(uri, { dbName, serverSelectionTimeoutMS: 5000 });
+  t.after(async () => {
+    try {
+      if (mongoose.connection.name === dbName) await mongoose.connection.dropDatabase();
+    } finally { await mongoose.disconnect(); }
+  });
+  const { competitionFeed } = await import('../src/services/competition-signals.js');
+  const oid = () => new mongoose.Types.ObjectId();
+  const category = oid();
+  const candidate = (merchant, change, observedAt) => {
+    const productId = oid();
+    const companyId = oid();
+    const branchId = oid();
+    const observation = (at, price) => ({ id: String(oid()), date: at.slice(0, 10), observedAt: at, price, quantity: 1, source: 'Demo fixture' });
+    return {
+      productId, companyId, branchId, change, reason: 'Sintetik ma’lumot',
+      product: { id: String(productId), categoryId: String(category), unit: 'kg', name: 'Guruch' },
+      merchant: { id: String(companyId), name: merchant }, branch: { id: String(branchId), name: merchant },
+      current: observation(observedAt, 12000 * (1 + change / 100)), previous: observation('2026-11-30T10:00:00Z', 12000),
+    };
+  };
+  await Alert.insertMany([
+    candidate('Korzinka', 16, '2026-12-02T13:00:00Z'),
+    candidate('Korzinka · Buxoro-1', 43.1, '2026-12-02T16:00:00Z'),
+    candidate('Makro · Yangi ToshMI', 28.6, '2026-12-03T05:00:00Z'),
+  ]);
+  const companies = await Company.insertMany(['O‘zbegim', 'J&M Good Market', 'Millenium Market'].map((name, index) => ({
+    name, email: 'fixture-' + index + '@example.test', company_rating: 4, ceo: oid(),
+  })));
+  const listings = await Product.insertMany(companies.map(({ _id, ceo }) => ({
+    merchant: ceo, company: _id, name: 'Guruch', category, unit: 'kg', price: 13000, stock: 3, description: 'Fixture',
+  })));
+  const read = async () => (await competitionFeed({ limit: 20, offset: 0 })).rows;
+  assert.equal((await read())[0].status, 'insufficient');
+  await PriceObservation.insertMany(['2026-12-01', '2026-12-03'].map((date, index) => ({
+    productId: listings[0]._id, merchantId: listings[0].company, date,
+    price: 13000 + index * 500, quantity: 1, source: 'Daily fixture', origin: 'listing',
+  })));
+  assert.equal((await read())[0].status, 'local-increase');
+  const observations = listings.flatMap((listing) => {
+    const branchId = oid();
+    return ['2026-12-01T12:00:00Z', '2026-12-03T10:00:00Z'].map((at) => ({
+      productId: listing._id, companyId: listing.company, branchId, observedAt: at,
+      price: 13000, quantity: 1, source: 'Demo fixture',
+    }));
+  });
+  const saved = await BranchPriceObservation.insertMany(observations);
+  const [signal] = await read();
+  assert.equal(signal.status, 'review');
+  assert.equal(signal.startDate, '2026-12-02');
+  assert.equal(signal.endDate, '2026-12-03');
+  assert.equal(signal.branches.length, 3);
+  assert.deepEqual(new Set(signal.localSellers), new Set(companies.map(({ name }) => name)));
+  assert.equal(signal.synthetic, true);
+  await BranchPriceObservation.updateOne({ _id: saved.at(-1)._id }, { $set: { price: 14000 } });
+  const [contradicted] = await read();
+  assert.equal(contradicted.status, 'local-increase');
+  assert.equal(contradicted.localIncreases[0].name, companies.at(-1).name);
 });

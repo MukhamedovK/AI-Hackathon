@@ -14,6 +14,7 @@ import { objectId, readId } from './catalog-shared.js';
 import { addBranchObservation, alertInput, branchHistory, branchObservationInput, reviewAlert } from '../services/alerts.js';
 import { alertStatuses } from '../models/alert.js';
 import { postAlert } from './monitoring.js';
+import { marketguardScanInput, scanMarketPrices } from '../services/marketguard.js';
 
 const name = z.string().trim().min(2).max(150);
 const merchantInput = z.strictObject({
@@ -115,12 +116,15 @@ async function publishPrices({ rows, source }, adminId) {
   });
 }
 
-export function createAdminDashboardRouter(authenticate) {
+export function createAdminDashboardRouter(authenticate, marketguard) {
   const router = Router();
   router.use(authenticate, requireAdmin);
 
   router.get('/snapshot', async (req, res) => res.json(await dashboardSnapshot(req.query.compact === '1', true)));
   router.get('/feed', async (req, res) => res.json(await dashboardFeed(req.query, pagination(req.query))));
+  router.post('/marketguard/analyze', validate(marketguardScanInput), async (req, res) => {
+    res.json(await scanMarketPrices(marketguard, req.body, req.get('host')));
+  });
 
   for (const [path, kind, schema] of [
     ['/merchants', 'merchant', merchantInput], ['/products', 'product', productInput],

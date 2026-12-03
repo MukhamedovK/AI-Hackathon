@@ -34,8 +34,8 @@ export function createApp(config, { users = User, refreshSessions = RefreshSessi
 
   app.use('/api/auth', createAuthRouter(config, users, sessions));
   app.use('/api/admin/companies', createAdminCompaniesRouter(sessions.authenticate));
-  app.use('/api/admin', createAdminDashboardRouter(sessions.authenticate));
-  app.use('/api/monitoring', createMonitoringRouter(config.monitoringAgentToken));
+  app.use('/api/admin', createAdminDashboardRouter(sessions.authenticate, config.marketguard));
+  app.use('/api/monitoring', createMonitoringRouter(config.monitoringAgentToken, config.marketguard));
   app.use('/api/companies', createCompanyRouter(sessions.authenticate));
   app.use('/api/customer', createCustomerRouter(sessions.authenticate));
   app.use('/api/merchants/me', createMerchantWorkspaceRouter(sessions.authenticate));

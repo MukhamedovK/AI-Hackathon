@@ -31,6 +31,7 @@ const descriptions = {
   400: 'Invalid request, identifier, filter, or JSON body', 401: 'Invalid or missing credentials',
   403: 'Access denied', 404: 'Resource or route not found', 409: 'Resource conflict',
   413: 'Request body exceeds the configured limit', 429: 'Too many authentication attempts', 500: 'Internal server error',
+  502: 'MarketGuard could not complete the analysis', 503: 'MarketGuard is unavailable', 504: 'MarketGuard analysis timed out',
 };
 
 const paths = {};
@@ -222,7 +223,7 @@ admin('patch', '/companies/requests/{id}', 'reviewCompanyCreationRequest', 'Appr
 });
 admin('get', '/snapshot', 'getAdminSnapshot', 'Read the administration dashboard snapshot', snapshot);
 const feedKinds = ['overview', 'products', 'merchants', 'categories', 'offers', 'history', 'chart', 'imports',
-  'alerts', 'alert-detail', 'branch-options', 'branch-prices'];
+  'alerts', 'competition-signals', 'alert-detail', 'branch-options', 'branch-prices'];
 admin('get', '/feed', 'getAdminFeed', 'Read one administration dashboard feed', {
   params: [
     query('kind', { ...choice(...feedKinds), default: 'offers' }, 'The feed determines the columns and filters.'),
@@ -260,6 +261,11 @@ const postAlert = {
   errors: [404],
   description: 'The observations must describe the same listing and branch in chronological order.',
 };
+const scan = {
+  body: 'MarketGuardScanInput', output: ref('MarketGuardScan'), errors: [502, 503, 504],
+  description: 'Analyzes a bounded batch of branch price changes and persists novel alert signals.',
+};
+admin('post', '/marketguard/analyze', 'scanAdminMarketPrices', 'Analyze branch prices with MarketGuard AI', scan);
 admin('get', '/branch-prices', 'listAdminBranchPrices', 'List monitored branch price observations', history);
 admin('post', '/branch-prices', 'createBranchObservation', 'Record a price observation for a branch listing', {
   body: 'BranchObservationInput', status: 201, output: wrap('observation', 'BranchObservation'),
@@ -276,6 +282,7 @@ const monitoring = (method, path, operationId, summary, options) =>
   });
 monitoring('get', '/branch-prices', 'listAgentBranchPrices', 'Read branch price observations as the monitoring agent', history);
 monitoring('post', '/alerts', 'createAgentAlert', 'Submit a price-change alert as the monitoring agent', postAlert);
+monitoring('post', '/analyze', 'scanAgentMarketPrices', 'Analyze branch prices as the monitoring agent', scan);
 
 export const openapi = {
   openapi: '3.0.3',

@@ -11,3 +11,16 @@ const retailers = [
 
 export const normalizeRetailerName = (name) => (name ?? '').normalize('NFKC').trim().toLowerCase()
 export const findRetailerBrand = (name) => retailers.find(({ pattern }) => pattern.test(normalizeRetailerName(name)))
+
+// Display-only fixtures for the local shops used in the demo catalogue.
+const demoContacts = new Map([
+  ['ozbegim', '+998 (00) 000-00-01'],
+  ['j&m good market', '+998 (00) 000-00-02'],
+  ['millenium market', '+998 (00) 000-00-03'],
+  ['chorsu dehqon bozori', '+998 (00) 000-00-04'],
+])
+
+export function findDemoRetailerPhone(name) {
+  const normalized = normalizeRetailerName(name).replace(/[‘’ʻʼ']/gu, '').replace(/\s+/g, ' ')
+  return demoContacts.get(normalized)
+}
