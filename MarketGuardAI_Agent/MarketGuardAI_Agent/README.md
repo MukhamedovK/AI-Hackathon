@@ -12,9 +12,11 @@ This release keeps the existing architecture:
 ### MarketWatch project
 - Admin-only `POST /api/admin/marketguard/analyze` route in the existing admin dashboard router.
 - Existing `authenticate` + `requireAdmin` middleware protects the route.
-- Node.js sends bounded histories from `BranchPriceObservation` to the Python service. Each series belongs to one listing and branch.
-- The **AI bilan tekshirish** action is available on the existing Admin Alerts page. Signals are saved in the existing `Alert` collection.
-- Exact comparisons use the MarketWatch listing ID. Optional Isolation Forest features require dated comparisons from another branch with the same listing and region.
+- Node.js reads existing `PriceObservation` records and active listings from MongoDB.
+- Node.js sends a bounded set of current offers and historical unit prices to the Python service.
+- Admin React page at `/marketguard`, linked in the existing sidebar.
+- Shared Admin CSS refresh for the dashboard shell, cards, tables, controls and MarketGuard page.
+- Exact-product comparison includes the MarketWatch category ID in matching attributes to avoid grouping identical names from unrelated categories.
 - No separate price database, no changes to customer frontend and no public browser-side AI key.
 
 ### API authentication
@@ -40,8 +42,4 @@ Invoke-RestMethod http://127.0.0.1:8000/health
 
 The Node.js backend must call `/analyze` with the `x-marketguard-key` header.
 Do not put this key in Vercel frontend variables or browser JavaScript.
-
-The Python app also accepts `MARKETGUARD_API_KEY` from this directory’s `.env` for local development. When running both services locally, set the Node process’s `MARKETGUARD_API_URL` to `http://127.0.0.1:8000` and give it the same key. In production, set those values in the respective Render environment settings.
-
-This package includes the Isolation Forest implementation and fit methods. No pre-fitted artifact is bundled. For a branch with at least ten valid earlier feature rows, the integrated scan fits an isolated model from that branch's history. Statistical price screening can run separately with five earlier observations from distinct dates within 30 days. Sparse input can produce an unknown result.
 

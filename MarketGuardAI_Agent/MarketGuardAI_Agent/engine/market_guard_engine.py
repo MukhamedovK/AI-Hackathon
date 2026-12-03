@@ -107,7 +107,6 @@ class MarketGuardEngine:
         coordination_events = []
         anomaly_rows = []
         anomaly_indexes = []
-        local_predictions = {}
 
         excluded_from_comparison = 0
 
@@ -238,18 +237,8 @@ class MarketGuardEngine:
 
                 # Optional anomaly features.
                 features = raw.get("anomaly_features")
-                baseline = raw.get("anomaly_baseline_rows")
 
-                if features is not None and baseline is not None:
-                    try:
-                        if not isinstance(baseline, list) or not 10 <= len(baseline) <= 32:
-                            raise ValueError("Anomaly baseline must contain 10 to 32 earlier observations.")
-                        # The supplied history is scoped to the current branch and product.
-                        # Keep this fit isolated from other requests and from /train/anomaly.
-                        local_predictions[index] = MarketAnomalyDetector().fit(baseline).predict([features])[0]
-                    except (TypeError, ValueError, RuntimeError) as exc:
-                        result["errors"].append(f"anomaly: {exc}")
-                elif features is not None:
+                if features is not None:
                     anomaly_rows.append(features)
                     anomaly_indexes.append(index)
 
@@ -308,7 +297,7 @@ class MarketGuardEngine:
             if result["status"] != "analyzed":
                 continue
 
-            prediction = local_predictions.get(result["index"]) or anomaly_by_index.get(result["index"])
+            prediction = anomaly_by_index.get(result["index"])
 
             result["analyses"]["anomaly"] = prediction or {
                 "status": anomaly_status,

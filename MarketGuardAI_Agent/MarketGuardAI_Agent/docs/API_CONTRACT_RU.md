@@ -73,3 +73,18 @@ Content-Type: application/json
 - `422` — некорректные входные данные;
 - `503` — `MARKETGUARD_API_KEY` не настроен или короче 32 символов;
 - `500` — внутренняя ошибка анализа (без подробностей stack trace в ответе).
+
+## POST /analyze/daily-history (встроенная обученная модель)
+
+Требует `x-marketguard-key`. Принимает дневные агрегаты:
+
+```json
+{
+  "rows": [
+    {"product":"Rice", "date":"2026-12-01", "n":12, "min":16710, "max":19200, "avg":17853},
+    {"product":"Rice", "date":"2026-12-02", "n":12, "min":17410, "max":24160, "avg":18943}
+  ]
+}
+```
+
+Каждая строка требует `product`, `date`, `n`, `min`, `max`, `avg`. Максимум 5000 строк. Ответ содержит `results`, `prediction`, `anomaly_score` и `risk_signal` (`normal` или `review`). Встроенная модель загружается из `trained_model/models/isolation_forest_pipeline.joblib`.

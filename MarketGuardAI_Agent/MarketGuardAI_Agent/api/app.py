@@ -3,21 +3,18 @@ from __future__ import annotations
 
 import hmac
 import os
-from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 
-from api.schemas import AnalyzeRequest, TrainAnomalyRequest
+from api.schemas import AnalyzeRequest, TrainAnomalyRequest, DailyHistoryRequest
+from trained_model.inference import score_daily_rows
 from engine.market_guard_engine import MarketGuardEngine
-
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 app = FastAPI(
     title="MarketGuard AI",
-    version="0.2.0",
+    version="1.0.0",
     description="Private screening API called by the MarketWatch backend.",
 )
 
@@ -61,6 +58,26 @@ def train_anomaly(
         return engine.fit_anomaly_detector(request.baseline_rows)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/analyze/daily-history")
+def analyze_daily_history(
+    request: DailyHistoryRequest,
+    x_marketguard_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Score product/day price aggregates with the bundled trained model."""
+    _authorize(x_marketguard_key)
+    try:
+        results = score_daily_rows(request.rows)
+    except (TypeError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "model": "StandardScaler + IsolationForest",
+        "model_status": "loaded",
+        "training_sample_size": 40,
+        "results": results,
+        "notice": "Модель обучена на небольшой демонстрационной выборке; результаты требуют проверки человеком.",
+    }
 
 
 @app.exception_handler(Exception)
