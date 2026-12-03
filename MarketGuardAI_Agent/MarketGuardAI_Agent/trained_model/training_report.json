@@ -1,0 +1,30 @@
+{
+  "model": "IsolationForest",
+  "library": "scikit-learn",
+  "n_estimators": 300,
+  "random_state": 42,
+  "training_source": "MarketWatch_arxitektura/data/narx_statistikasi_kunlik.csv",
+  "training_rows": 40,
+  "products": 13,
+  "date_start": "2026-11-29",
+  "date_end": "2026-12-03",
+  "features": [
+    "avg",
+    "min",
+    "max",
+    "n",
+    "daily_change_pct",
+    "spread_pct"
+  ],
+  "training_predictions": {
+    "normal": 26,
+    "potential_anomaly": 14
+  },
+  "important_limitations": [
+    "Only 40 daily product aggregates across 5 calendar dates were available.",
+    "Alerts CSV includes demo alerts and was not used as ground-truth training labels.",
+    "Isolation Forest is unsupervised; anomaly predictions are review signals, not legal findings.",
+    "This is a preliminary model artifact, not a deployed or production-integrated service.",
+    "Architecture documents describe 399 observations in MongoDB, but this archive contains only 40 daily aggregates; full raw observations were not included."
+  ]
+}
