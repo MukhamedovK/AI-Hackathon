@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react'
 import { useDispatch } from 'react-redux'
 import { Link, Outlet, useOutletContext } from 'react-router-dom'
 import { Brand } from '../../components/Brand.jsx'
-import { Recommendations } from '../../components/Recommendations.jsx'
+import { RetailerLogo } from '../../components/RetailerLogo.jsx'
+import { Loading } from '../../components/Loading.jsx'
 import { companyApi, companyError } from '../../data/repository.js'
 import { logout, restoreSession } from '../../store.js'
 import { CompanyChoice } from './CompanyChoice.jsx'
@@ -65,7 +66,7 @@ function CompanyDetails({ companyId }) {
 
   if (!company) return error
     ? <p className="form-error" role="alert">{error}</p>
-    : <p role="status">Kompaniya yuklanmoqda...</p>
+    : <Loading className="empty-panel">Kompaniya yuklanmoqda…</Loading>
 
   return <>
     <dl className="merchant-metrics">
@@ -74,7 +75,7 @@ function CompanyDetails({ companyId }) {
       <div className="panel merchant-metric"><dt>Xodimlar</dt><dd>{company.workers.length}</dd></div>
     </dl>
     <section className="panel mb-4">
-      <div className="merchant-panel-title"><h2>{company.name}</h2></div>
+      <div className="merchant-panel-title retailer-heading"><RetailerLogo name={company.name} /><h2>{company.name}</h2></div>
       <dl className="merchant-info-list"><div><dt>Elektron pochta</dt><dd>{company.email}</dd></div></dl>
     </section>
     {company.joinRequests && <section className="panel">
@@ -136,6 +137,5 @@ export function CompanyOverview() {
       <Link className="btn btn-primary" to="/sotuvchi/mahsulotlar">Mahsulotlar</Link>
     </header>
     <CompanyDetails key={companyId} companyId={companyId} />
-    <Recommendations />
   </>
 }

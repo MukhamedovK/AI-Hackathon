@@ -74,7 +74,7 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
   }
 
   const admin = await loginAs('admin', '900000013');
-  const companyDetails = { name: 'Fruit Market', email: 'owner@example.test', company_rating: 4.5 };
+  const companyDetails = { name: 'Fruit Market', email: 'owner@example.test' };
   const owner = await loginAs('merchant', '900000011', { company: companyDetails });
   let ownerAccount = (await request('GET', '/auth/me', { token: owner })).body.user;
   assert.equal(ownerAccount.role, 'customer');
@@ -83,7 +83,9 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
   assert.equal((await request('GET', '/admin/companies/requests', { token: owner })).status, 403);
   assert.equal((await request('GET', '/products', { token: owner })).status, 403);
   const reviewPath = '/admin/companies/requests/' + ownerAccount.companyId;
-  assert.equal((await request('GET', '/admin/companies/requests', { token: admin })).body.requests[0]._id, ownerAccount.companyId);
+  const [application] = (await request('GET', '/admin/companies/requests', { token: admin })).body.requests;
+  assert.equal(application._id, ownerAccount.companyId);
+  assert.equal(application.company_rating, 0);
   assert.equal((await request('PATCH', reviewPath, { token: admin, body: { approved: true } })).status, 200);
   assert.equal((await request('PATCH', reviewPath, { token: admin, body: { approved: true } })).status, 404);
   ownerAccount = (await request('GET', '/auth/me', { token: owner })).body.user;

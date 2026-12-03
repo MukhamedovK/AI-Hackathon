@@ -90,7 +90,7 @@ export const schemas = {
     onboardingComplete: bool,
   }, ['id', 'role', 'phoneNumber']),
   Session: object({ token: string, expiresIn: { ...int, description: 'Access token lifetime in seconds.' }, user: ref('User') }),
-  CompanyInput: strict(companyFields),
+  CompanyInput: strict({ ...companyFields, company_rating: { ...score, default: 0 } }, ['name', 'email']),
   CompanyUpdate: strict(companyFields, [], { minProperties: 1 }),
   Company: object({
     _id: id, ...companyFields, approvalStatus: choice('pending', 'active', 'rejected'), ceo: id,

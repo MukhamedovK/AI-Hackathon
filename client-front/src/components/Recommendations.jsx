@@ -1,23 +1,23 @@
-import { useEffect } from 'react'
-import { useDispatch, useSelector } from 'react-redux'
+import { useSelector } from 'react-redux'
 import { Link } from 'react-router-dom'
-import { Package, Store } from 'lucide-react'
-import { money, unit } from '../data/catalog.js'
-import { loadRecommendations } from '../store.js'
+import { Package } from 'lucide-react'
+import { money, number, unit } from '../data/catalog.js'
+import { recommendationKey } from '../store.js'
+import { RetailerLogo } from './RetailerLogo.jsx'
+import { Loading } from './Loading.jsx'
 
-export function Recommendations({ hidden = false, fetchOnMount = true }) {
-  const dispatch = useDispatch()
-  const products = useSelector((state) => state.customer.recommendations)
-  useEffect(() => {
-    if (!hidden && fetchOnMount) dispatch(loadRecommendations())
-  }, [dispatch, hidden, fetchOnMount])
-
-  if (hidden || !products.length) return null
+export function Recommendations({ position }) {
+  const entry = useSelector((state) => state.customer.recommendations[recommendationKey(position)])
+  const products = entry?.data ?? []
+  const loading = Boolean(entry?.requestId)
+  const visible = products.filter(({ offers }) => offers.some(({ distanceKm }) => Number.isFinite(distanceKm)))
+  if (!visible.length) return loading ? <Loading className="empty-panel">Tavsiyalar yuklanmoqda…</Loading> : null
   return <section className="recommendations" aria-label="Tavsiya etilgan mahsulotlar">
     <h2>Tavsiya etilgan mahsulotlar</h2>
     <ul className="recommendation-list">
-      {products.map((product) => {
-        const branches = product.offers.filter(({ branch }) => branch).slice(0, 3)
+      {visible.map((product) => {
+        const branches = product.offers.filter(({ branch, distanceKm }) => branch && Number.isFinite(distanceKm))
+          .sort((a, b) => a.distanceKm - b.distanceKm).slice(0, 3)
         return <li key={product.id} className="recommendation-card">
           <div className="recommendation-product">
             <span className="product-icon"><Package size={27} strokeWidth={1.65} aria-hidden="true" /></span>
@@ -28,12 +28,13 @@ export function Recommendations({ hidden = false, fetchOnMount = true }) {
             </div>
           </div>
           <div className="recommendation-branches">
-            <h4>Eng arzon filiallar</h4>
-            {branches.length ? <ol>{branches.map(({ id, branch, merchant, unitPrice }) => <li key={id}>
-              <p className="recommendation-company"><Store size={14} aria-hidden="true" />{merchant.name}</p>
+            <h4>Eng yaqin filiallar</h4>
+            {branches.length ? <ol>{branches.map(({ id, branch, merchant, unitPrice, distanceKm }) => <li key={id}>
+              <div className="recommendation-company"><RetailerLogo name={merchant.name} compact /><p>{merchant.name}</p></div>
               <p>{branch.name} · {merchant.region}</p>
               {branch.address && <p>{branch.address}</p>}
               <strong>{money(unitPrice)}</strong>
+              <p>{number(distanceKm, 1)} km</p>
             </li>)}</ol> : <p>Filial ma’lumotlari mavjud emas.</p>}
           </div>
         </li>

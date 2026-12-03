@@ -9,7 +9,7 @@ const legacyRatingsSchema = new Schema({
 const companySchema = new Schema({
   name: { type: String, required: true, trim: true, maxlength: 150 },
   email: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
-  company_rating: { type: Number, required: true, min: 0, max: 5 },
+  company_rating: { type: Number, default: 0, min: 0, max: 5 },
   legacyRatings: { type: legacyRatingsSchema, select: false },
   approvalStatus: { type: String, enum: ['active', 'pending', 'rejected'], default: 'active' },
   products: [{ type: Schema.Types.ObjectId, ref: 'Product' }],

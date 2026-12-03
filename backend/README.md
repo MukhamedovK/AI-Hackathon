@@ -49,7 +49,7 @@ Use JSON with `Content-Type: application/json`. Each account has a unique phone 
 | Method and path | Request |
 | --- | --- |
 | `POST /api/auth/register/customer` | `firstName`, `lastName`, `phoneNumber`, and optional `password` |
-| `POST /api/auth/register/merchant` | `phoneNumber`, `password`, and optionally either `company: { name, email, company_rating }` or `companyId` |
+| `POST /api/auth/register/merchant` | `phoneNumber`, `password`, and optionally either `company: { name, email }` or `companyId`. New companies default to a rating of 0. |
 | `POST /api/auth/register/admin` | `phoneNumber`, `password`, and the server-configured secret in `X-Admin-Enrollment-Secret`. For operator use. |
 | `POST /api/auth/login` | `phoneNumber` and `password`. Returns `token`, `expiresIn`, and `user`, and sets the refresh cookie. |
 | `POST /api/auth/refresh` | Refresh cookie. Replaces it and returns a new access token. |

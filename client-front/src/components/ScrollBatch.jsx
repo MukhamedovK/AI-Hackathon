@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { LoadingSpinner } from './Loading.jsx'
 
 const pageSize = 20
 
@@ -22,7 +23,9 @@ export function ScrollBatch({ items, children, as: Element = 'li', columns, remo
   }, [hasMore, limit, load, busy])
 
   const control = <button ref={sentinel} type="button" className="btn btn-outline btn-sm my-3"
-    disabled={busy} onClick={load ?? (() => setLimit((current) => current + pageSize))}>Yana 20 ta ko‘rsatish</button>
+    disabled={busy} onClick={load ?? (() => setLimit((current) => current + pageSize))}>
+    {busy ? <><LoadingSpinner /> Yuklanmoqda…</> : 'Yana 20 ta ko‘rsatish'}
+  </button>
 
   return <>
     {(remote ? items : items.slice(0, limit)).map(children)}

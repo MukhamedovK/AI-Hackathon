@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { divIcon, layerGroup, map, marker, tileLayer } from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { money, unit } from '../data/catalog.js'
+import { findRetailerBrand } from '../data/retailerBrands.js'
 
 const bands = [
   { key: 'cheap', label: 'Arzon' },
@@ -37,7 +38,16 @@ export default function ProductPriceMap({ offers, measure }) {
         const line = document.createElement('div')
         line.className = 'price-map-popup-row'
         const title = document.createElement('strong')
-        title.textContent = offer.merchant + ' · ' + offer.branch
+        const website = findRetailerBrand(offer.merchant)?.website
+        if (website) {
+          const link = document.createElement('a')
+          link.href = website
+          link.target = '_blank'
+          link.rel = 'noopener noreferrer'
+          link.setAttribute('aria-label', offer.merchant + ' rasmiy sayti yangi tabda ochiladi')
+          link.textContent = offer.merchant
+          title.append(link, ' · ' + offer.branch)
+        } else title.textContent = offer.merchant + ' · ' + offer.branch
         const price = document.createElement('p')
         price.textContent = bandFor(offer).label + ' · ' + money(offer.unitPrice) + ' / ' + unit(measure)
         line.append(title, price)

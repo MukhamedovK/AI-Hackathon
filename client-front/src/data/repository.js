@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { catalogIndex } from './catalog.js'
 import { normalizePhone, validateIdentity } from './identity.js'
+import { trackRequests } from './requestActivity.js'
 
 const tokenKey = 'marketwatch-customer-api-token'
 
@@ -10,6 +11,7 @@ const api = axios.create({
   timeout: 12000,
   headers: { 'Accept-Language': 'uz-Latn-UZ' },
 })
+trackRequests(api)
 api.interceptors.request.use((config) => {
   const token = sessionStorage.getItem(tokenKey)
   if (token) config.headers.set('Authorization', `Bearer ${token}`)
@@ -20,7 +22,7 @@ function requireAccount(user) {
   if (!user || !['customer', 'merchant'].includes(user.role) || !user.id || !user.phoneNumber) {
     throw new Error('Xaridor yoki sotuvchi hisobi talab qilinadi.')
   }
-  return { ...user, favoriteIds: user.favoriteIds ?? [] }
+  return user
 }
 
 function acceptSession(data) {
@@ -67,12 +69,7 @@ api.interceptors.response.use(undefined, async (error) => {
 })
 
 function companyFields(fields) {
-  const rawRating = String(fields.companyRating ?? '').trim()
-  const company_rating = Number(rawRating.replace(',', '.'))
-  if (!rawRating || !Number.isFinite(company_rating) || company_rating < 0 || company_rating > 5) {
-    throw new Error('Kompaniya reytingini 0 dan 5 gacha kiriting.')
-  }
-  return { name: fields.companyName, email: fields.companyEmail, company_rating }
+  return { name: fields.companyName, email: fields.companyEmail }
 }
 
 export const companyApi = {
@@ -182,10 +179,14 @@ export const repository = {
     if (params?.limit && data.nextOffset !== null && !Number.isSafeInteger(data.nextOffset)) {
       throw new Error('Server katalogni sahifalashni qo‘llamayapti.')
     }
+    if (params?.productId && data.products.length && !data.products.some(({ id }) => id === params.productId)) {
+      throw new Error('Server so‘ralgan mahsulotni qaytarmadi.')
+    }
     return data
   },
-  async recommendations() {
-    const { data } = await api.get('/customer/recommendations')
+  async recommendations(position, signal) {
+    const params = position ? { lat: position.latitude, lng: position.longitude } : undefined
+    const { data } = await api.get('/customer/recommendations', { params, signal })
     const products = data.catalog ? catalogIndex(data.catalog) : []
     const byListing = new Map(products.flatMap((product) => product.listingIds.map((id) => [id, product])))
     return [...new Set(data.recommendations.map(({ productId }) => byListing.get(productId)).filter(Boolean))].slice(0, 2)
@@ -230,14 +231,6 @@ export const repository = {
       }
     }
     throw new Error('Bu amalni bajarib bo‘lmaydi.')
-  },
-  async favorite({ productId, savedIds, saved }) {
-    for (const oldId of savedIds ?? []) {
-      if (!saved && oldId !== productId) await api.put(`/customer/favorites/${encodeURIComponent(oldId)}`, { saved: false })
-    }
-    const { data } = await api.put(`/customer/favorites/${encodeURIComponent(productId)}`, { saved })
-    if (!Array.isArray(data?.favoriteIds)) throw new Error('Server saralanganlar ro‘yxatini qaytarmadi.')
-    return data.favoriteIds
   },
 }
 export function messageFor(error) {

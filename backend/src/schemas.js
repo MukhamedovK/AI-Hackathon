@@ -31,7 +31,7 @@ export const login = z.strictObject({
 export const companyInput = z.strictObject({
   name: z.string().trim().min(1).max(150),
   email: z.string().trim().max(254).pipe(z.email()).transform((value) => value.toLowerCase()),
-  company_rating: z.number().min(0).max(5),
+  company_rating: z.number().min(0).max(5).optional(),
 });
 
 export const merchantRegistration = passwordRegistration.extend({

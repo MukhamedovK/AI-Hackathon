@@ -1,4 +1,5 @@
 import { ScrollBatch } from '../../components/ScrollBatch.jsx'
+import { Loading } from '../../components/Loading.jsx'
 import { useEffect, useState } from 'react'
 import { MessageSquare, Pencil, Plus, Star } from 'lucide-react'
 import { dateText, money, number, unit } from '../../data/catalog.js'
@@ -30,7 +31,7 @@ function ProductComments({ product, onClose }) {
       <button className="btn btn-ghost btn-sm" type="button" onClick={onClose}>Yopish</button>
     </div>
     {error ? <p className="form-error m-4" role="alert">{error}</p>
-      : !comments ? <p className="merchant-empty" role="status">Izohlar yuklanmoqda…</p>
+      : !comments ? <Loading className="merchant-empty">Izohlar yuklanmoqda…</Loading>
         : comments.length ? <ul className="divide-y">
           <ScrollBatch items={comments}
             remote={{ hasMore: page?.nextOffset != null, busy: page?.offset !== offset, load: () => setOffset(page.nextOffset) }}>{({ _id, text, createdAt }) => <li className="p-4" key={_id}>
@@ -96,7 +97,7 @@ export function MerchantCatalog() {
       {error ? <div className="merchant-empty">
         <p className="form-error" role="alert">{error}</p>
         <button className="btn btn-outline mt-2" onClick={() => { setError(''); setRevision((value) => value + 1) }}>Qayta urinish</button>
-      </div> : !products ? <p className="merchant-empty" role="status">Mahsulotlar yuklanmoqda…</p>
+      </div> : !products ? <Loading className="merchant-empty">Mahsulotlar yuklanmoqda…</Loading>
         : !products.length ? <p className="merchant-empty">Hali mahsulot qo‘shilmagan.</p>
           : <div className="merchant-table-scroll"><table className="table merchant-table">
             <thead><tr><th>Mahsulot</th><th>Filial</th><th>Narx</th><th>Qoldiq</th><th>Reyting</th><th>Amallar</th></tr></thead>

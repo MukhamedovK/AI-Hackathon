@@ -1,4 +1,5 @@
 import { ScrollBatch } from '../../components/ScrollBatch.jsx'
+import { Loading } from '../../components/Loading.jsx'
 import { useEffect, useState } from 'react'
 import { Link, useOutletContext } from 'react-router-dom'
 import { MapPin, Plus, Warehouse } from 'lucide-react'
@@ -92,8 +93,9 @@ function MerchantSalesPage({ merchant, saving }) {
     <section className="panel">
       <div className="merchant-panel-title"><h2>Sotuv tarixi</h2><span>{page?.total ?? 0} ta yozuv</span></div>
       {error && <p className="form-error" role="alert">{error}</p>}
-      <SalesTable merchant={merchant} rows={page?.rows ?? []}
-        remote={{ hasMore: !error && page?.nextOffset != null, busy: page?.offset !== offset, load: () => setOffset(page.nextOffset) }} />
+      {page ? <SalesTable merchant={merchant} rows={page.rows}
+        remote={{ hasMore: !error && page.nextOffset != null, busy: !error && page.offset !== offset, load: () => setOffset(page.nextOffset) }} />
+        : !error && <Loading className="merchant-empty">Sotuvlar yuklanmoqda…</Loading>}
     </section>
     {editor && <MerchantEditor editor={editor} merchant={merchant} close={() => setEditor(null)} />}
   </>

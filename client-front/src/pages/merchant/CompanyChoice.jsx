@@ -40,9 +40,6 @@ export function CompanyChoice({ initialChoice } = {}) {
       <label className="field">Kompaniya elektron pochtasi
         <input className="input" name="companyEmail" type="email" autoComplete="email" maxLength={254} required />
       </label>
-      <label className="field">Kompaniya reytingi (0–5)
-        <input className="input" name="companyRating" type="number" min={0} max={5} step="any" required />
-      </label>
     </>}
   </>
 }
