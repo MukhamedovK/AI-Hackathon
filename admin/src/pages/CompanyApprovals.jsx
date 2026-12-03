@@ -1,4 +1,5 @@
 import { ScrollBatch } from '../components/ScrollBatch.jsx'
+import { Loading } from '../components/Loading.jsx'
 import { useState } from 'react'
 import { useDispatch } from 'react-redux'
 import { Check, RefreshCw, X } from 'lucide-react'
@@ -46,8 +47,8 @@ export function CompanyApprovals({ onAuthRequired }) {
     {notice && <p className="success-message mb-4" role="status">{notice}</p>}
     <section className="surface">
       <header className="panel-title"><h2>Tasdiq kutilayotgan arizalar</h2></header>
-      {!requests.length && feed.remote.busy ? <p className="empty" role="status">Arizalar yuklanmoqda…</p>
-        : requests.length === 0 ? <p className="empty">Yangi arizalar mavjud emas.</p>
+      {!requests.length && feed.remote.busy ? <Loading className="empty">Arizalar yuklanmoqda…</Loading>
+        : requests.length === 0 ? !feed.error && <p className="empty">Yangi arizalar mavjud emas.</p>
           : <div className="table-scroll"><table className="table market-table">
             <thead><tr><th>Kompaniya</th><th>Arizachi</th><th>Reyting</th><th>Ariza sanasi</th><th>Amal</th></tr></thead>
             <tbody><ScrollBatch items={requests} as="tr" columns={5}

@@ -10,6 +10,7 @@ import { Prices } from './pages/Prices.jsx'
 import { Merchants, Catalog } from './pages/Directory.jsx'
 import { Alerts, Imports } from './pages/Review.jsx'
 import { CompanyApprovals } from './pages/CompanyApprovals.jsx'
+import { Loading, LoadingSpinner } from './components/Loading.jsx'
 
 const links = [
   { to: '/', name: 'Umumiy ko‘rinish', icon: LayoutDashboard, component: Overview },
@@ -51,7 +52,7 @@ function ApiSignIn({ onReady, initialError }) {
         <label className="field">Telefon raqami<input className="input" name="phoneNumber" type="tel" autoComplete="username" placeholder="+998 90 123 45 67" required /></label>
         <label className="field">Parol<input className="input" name="password" type="password" autoComplete="current-password" required /></label>
         {error && <p role="alert" className="text-error">{error}</p>}
-        <button className="btn btn-primary" disabled={busy}>{busy ? 'Kirilmoqda…' : 'Kirish'}</button>
+        <button className="btn btn-primary" disabled={busy}>{busy ? <><LoadingSpinner /> Kirilmoqda…</> : 'Kirish'}</button>
       </form>
     </section>
   </main>
@@ -93,7 +94,7 @@ export default function App() {
     }
   }
 
-  if (session === 'checking') return <main role="status" className="grid min-h-screen place-items-center">Sessiya tekshirilmoqda…</main>
+  if (session === 'checking') return <main className="grid min-h-screen place-items-center"><Loading>Sessiya tekshirilmoqda…</Loading></main>
   if (session === 'guest') return <ApiSignIn initialError={sessionError} onReady={() => setSession('ready')} />
 
   return <Dashboard onLogout={logout} onAuthRequired={requireSignIn} />
@@ -141,13 +142,15 @@ function Dashboard({ onLogout, onAuthRequired }) {
         <div className="flex shrink-0 items-center gap-3">
           <span className="mode-tag mode-live"><Database size={14} />Jonli ma’lumotlar</span>
           {!isCompanyQueue && db && <button className="btn btn-sm btn-ghost" type="button"
-            disabled={status === 'loading'} onClick={() => dispatch(loadDashboard())}>Yangilash</button>}
+            disabled={status === 'loading'} onClick={() => dispatch(loadDashboard())}>
+            {status === 'loading' ? <><LoadingSpinner /> Yangilanmoqda…</> : 'Yangilash'}
+          </button>}
           <button className="btn btn-sm btn-ghost" type="button" onClick={onLogout} aria-label="Chiqish"><LogOut size={17} /></button>
         </div>
       </header>
       <main className="main-content" id="main" onInvalidCapture={localizeValidation} onInputCapture={clearValidationMessage}>
         {isCompanyQueue && <CompanyApprovals onAuthRequired={onAuthRequired} />}
-        {!isCompanyQueue && !db && status !== 'error' && <div role="status" className="surface p-8">Panel yuklanmoqda…</div>}
+        {!isCompanyQueue && !db && status !== 'error' && <Loading className="surface p-8">Panel yuklanmoqda…</Loading>}
         {!isCompanyQueue && error && <div role="alert" className="alert alert-error mb-5"><span>{error.message}</span>
           <button className="btn btn-sm" onClick={() => dispatch(loadDashboard())}>Qayta urinish</button></div>}
         {!isCompanyQueue && db && <Routes>

@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { trackRequests } from './requestActivity.js'
 
 const tokenKey = 'marketwatch-api-session'
 const client = axios.create({
@@ -8,6 +9,7 @@ const client = axios.create({
   headers: { 'Accept-Language': 'uz-Latn-UZ' },
 })
 
+trackRequests(client)
 client.interceptors.request.use((config) => {
   const token = localStorage.getItem(tokenKey)
   if (token) config.headers.set('Authorization', 'Bearer ' + token)
@@ -112,10 +114,11 @@ const collections = { merchant: 'merchants', product: 'products', category: 'cat
 export const repository = {
   load: async () => snapshot(await client.get('/admin/snapshot', { params: { compact: 1 } })),
   feed: async (params, signal) => (await client.get('/admin/feed', { params, signal })).data,
+  reviewAlert: async ({ id, status }) => {
+    const { data } = await client.patch('/admin/alerts/' + encodeURIComponent(id) + '?compact=1', { status })
+    return data.alert ?? { id, status }
+  },
   commit: async ({ action, payload }) => {
-    if (action === 'review') {
-      return snapshot(await client.patch('/admin/alerts/' + encodeURIComponent(payload.id) + '?compact=1', { status: payload.status }))
-    }
     if (action === 'publish') return snapshot(await client.post('/admin/imports/publish?compact=1', payload))
     const collection = collections[action]
     if (!collection) throw new Error('Bu amalni bajarib bo‘lmaydi.')

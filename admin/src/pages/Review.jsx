@@ -6,8 +6,10 @@ import { ArrowUpRight, Check, FileSpreadsheet, UploadCloud } from 'lucide-react'
 import { displayName, sourceLabel, statusLabel, tenth, unitLabel } from '../data/uzbek.js'
 import { asMoney, dateLabel, unitPrice } from '../data/market.js'
 import { useFeed } from '../data/useFeed.js'
-import { commitChange, previewImport } from '../redux/dashboardSlice.js'
-import { Empty, PageTitle, PanelTitle, Status } from '../components/Common.jsx'
+import { commitChange, previewImport, reviewAlert } from '../redux/dashboardSlice.js'
+import { Empty, FeedState, PageTitle, PanelTitle, Status } from '../components/Common.jsx'
+import { Loading } from '../components/Loading.jsx'
+import { BranchPriceHistory } from '../components/BranchPriceHistory.jsx'
 
 const statuses = ['Open', 'Investigating', 'Closed']
 
@@ -20,15 +22,18 @@ export function Alerts() {
   const feed = useFeed({ kind: 'alerts', status: status === 'All' ? undefined : status })
   const visible = feed.rows
   const focusId = query.get('focus')
-  const current = visible.find(({ id }) => id === focusId)
-  const detail = useFeed(focusId && !current ? { kind: 'alerts', focus: focusId } : null)
-  const focus = current ?? detail.rows[0] ?? visible[0]
+  const selected = visible.find((alert) => alert.id === focusId)
+  const linked = useFeed(focusId && !selected && !feed.remote.busy ? { kind: 'alerts', focus: focusId } : null)
+  const summary = selected ?? linked.rows.find((alert) => alert.id === focusId)
+  const details = useFeed(summary?.branch?.id ? { kind: 'alert-detail', focus: focusId } : null)
+  const focus = details.rows.find((alert) => alert.id === focusId) ?? summary
+  const detailError = details.error || linked.error
 
   async function review(value) {
     setError('')
     setBusy(true)
     try {
-      await dispatch(commitChange({ action: 'review', payload: { id: focus.id, status: value } })).unwrap()
+      await dispatch(reviewAlert({ id: focus.id, status: value })).unwrap()
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -37,7 +42,9 @@ export function Alerts() {
   }
 
   return <>
-    <PageTitle title="Narx ogohlantirishlari" help="Sotuvchining avvalgi narxiga nisbatan kamida 12% oshgan birlik narxlarini tekshiring." />
+    <PageTitle title="Narx ogohlantirishlari" help="Aniqlangan narx o‘zgarishlarini filial bo‘yicha tekshiring.">
+      <button className="btn btn-outline" type="button" disabled={feed.remote.busy} onClick={feed.refresh}>Yangilash</button>
+    </PageTitle>
     <div className="catalog-grid">
       <section className="surface min-w-0">
         <PanelTitle title="Ogohlantirishlar ro‘yxati" help={`${feed.total} ta mos kuzatuv`}>
@@ -45,33 +52,52 @@ export function Alerts() {
             {['All', ...statuses].map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
           </select>
         </PanelTitle>
-        {feed.error && <button className="btn btn-outline" onClick={feed.retry}>Qayta urinish</button>}
+        {feed.error && visible.length > 0 && <button className="btn btn-outline" onClick={feed.retry}>Qayta urinish</button>}
         {visible.length ? <ul className="alert-list"><ScrollBatch items={visible} remote={feed.remote}>{(alert) => <li key={alert.id}>
-          <button type="button" aria-pressed={alert.id === focus?.id} onClick={() => { setQuery({ focus: alert.id }); setError('') }}>
+          <button type="button" aria-pressed={alert.id === focusId} onClick={() => { setQuery({ focus: alert.id }); setError('') }}>
             <span className="watch-icon"><ArrowUpRight size={18} /></span>
-            <span className="watch-label"><strong>{displayName(alert.product)}</strong><small>{displayName(alert.merchant)} · {dateLabel(alert.current.date)}</small></span>
-            <span className="change-pill">+{tenth.format(alert.change)}%</span><Status>{alert.status}</Status>
+            <span className="watch-label"><strong>{displayName(alert.product)}</strong><small>
+              {[displayName(alert.merchant), alert.branch?.name, dateLabel(alert.current.date)].filter(Boolean).join(' · ')}
+            </small></span>
+            <span className="change-pill">{alert.change > 0 ? '+' : ''}{tenth.format(alert.change)}%</span><Status>{alert.status}</Status>
           </button>
-        </li>}</ScrollBatch></ul> : <Empty>Bu holatga mos ogohlantirishlar yo‘q.</Empty>}
+        </li>}</ScrollBatch></ul> : <FeedState feed={feed} label="Ogohlantirishlar yuklanmoqda…">
+          <Empty>Bu holatga mos ogohlantirishlar yo‘q.</Empty>
+        </FeedState>}
       </section>
-      {focus && <section className="surface self-start">
-        <PanelTitle title={displayName(focus.product)} help={displayName(focus.merchant)}><Status>{focus.status}</Status></PanelTitle>
+      {detailError && <div role="alert"><p>{detailError}</p><button className="btn btn-outline" onClick={details.error ? details.retry : linked.retry}>Qayta urinish</button></div>}
+      {focusId && (feed.remote.busy || linked.remote.busy) && !focus && <Loading className="empty">Ogohlantirish yuklanmoqda…</Loading>}
+      {focusId && !focus && !feed.remote.busy && !linked.remote.busy && !detailError && <Empty>Ogohlantirish topilmadi.</Empty>}
+      {focus && <section className="surface min-w-0 self-start">
+        <PanelTitle title={displayName(focus.product)} help={[displayName(focus.merchant), focus.branch?.name, focus.region].filter(Boolean).join(' · ')}><Status>{focus.status}</Status></PanelTitle>
         <dl className="evidence-list">
           <div><dt>Avvalgi birlik narxi</dt><dd>{asMoney(unitPrice(focus.previous))}<small>{dateLabel(focus.previous.date)}</small></dd></div>
           <div><dt>Kuzatilgan birlik narxi</dt><dd>{asMoney(unitPrice(focus.current))}<small>{dateLabel(focus.current.date)}</small></dd></div>
           <div><dt>Taqqoslash birligi</dt><dd>{unitLabel(focus.product.unit)}</dd></div>
           <div><dt>Manba</dt><dd>{sourceLabel(focus.current.source)}</dd></div>
+          <div><dt>Filial</dt><dd>{focus.branch?.name ?? 'Ko‘rsatilmagan'}{focus.branch?.address && <small>{focus.branch.address}</small>}</dd></div>
+          {focus.category && <div><dt>Toifa</dt><dd>{focus.category}</dd></div>}
         </dl>
         <div className="p-5">
-          <p className="mb-4 text-sm text-muted">Bu narx oshishini tekshirish kerak. Xulosa chiqarishdan oldin manba va bozordagi vaziyatni o‘rganing.</p>
+          {focus.description && <p className="mb-2 text-sm">{focus.description}</p>}
+          {focus.priceHistory?.length > 0 && <div className="mb-4">
+            <h3 className="font-semibold">Mahsulotning oxirgi narxlari</h3>
+            <ul className="mt-2 flex flex-wrap gap-2">{[...focus.priceHistory].reverse().map(({ observedAt, price }, index) =>
+              <li className="rounded-lg border px-2 py-1 text-sm" key={`${observedAt}-${index}`}>
+                {asMoney(price)} <small>{dateLabel(observedAt)}</small>
+              </li>)}</ul>
+          </div>}
+          <p className="mb-4 text-sm text-muted">{focus.reason}</p>
           <label className="field">Tekshiruv holati
             <select className="select" value={focus.status} disabled={busy} onChange={(event) => review(event.target.value)}>
               {statuses.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
             </select>
           </label>
           {error && <p className="mt-3 text-error" role="alert">{error}</p>}
-          <Link className="text-link mt-4" to={`/prices?product=${encodeURIComponent(focus.product.id)}`}>Mahsulot narxlari tarixini ko‘rish</Link>
         </div>
+        {focus.branch?.id
+          ? <BranchPriceHistory productId={focus.product.id} branch={focus.branch} unit={focus.product.unit} />
+          : <p className="px-5 pb-5 text-sm text-muted">Bu ogohlantirishda filial ko‘rsatilmagan.</p>}
       </section>}
     </div>
   </>
@@ -188,7 +214,9 @@ export function Imports({ db }) {
           <td>{sourceLabel(item.source)}</td><td>{dateLabel(item.createdAt, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
           <td>{item.added}</td><td>{item.updated}</td>
         </tr>}</ScrollBatch></tbody>
-      </table></div> : <Empty>Import qilingan narxlar hali e’lon qilinmagan.</Empty>}
+      </table></div> : <FeedState feed={imports} label="Import tarixi yuklanmoqda…">
+        <Empty>Import qilingan narxlar hali e’lon qilinmagan.</Empty>
+      </FeedState>}
     </section>
   </>
 }

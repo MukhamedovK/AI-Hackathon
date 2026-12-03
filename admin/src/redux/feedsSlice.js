@@ -1,6 +1,6 @@
 import { createAsyncThunk, createSlice, isAnyOf } from '@reduxjs/toolkit'
 import { apiError, companyRequests, repository } from '../data/repository.js'
-import { commitChange, endSession, invalidateDirectory, loadDashboard } from './dashboardSlice.js'
+import { commitChange, endSession, invalidateDirectory, loadDashboard, reviewAlert } from './dashboardSlice.js'
 
 export const loadFeed = createAsyncThunk('feeds/load', async ({ key, offset = 0 }, { signal, getState, requestId, rejectWithValue }) => {
   const params = JSON.parse(key)
@@ -46,6 +46,15 @@ const feeds = createSlice({
         if (entry?.requestId !== meta.requestId) return
         entry.requestId = null
         entry.error = payload?.message ?? error.message
+      })
+      .addCase(reviewAlert.fulfilled, (state, { payload }) => {
+        for (const [key, entry] of Object.entries(state)) {
+          const query = JSON.parse(key)
+          if (query.kind === 'alerts' || query.kind === 'overview') delete state[key]
+          if (query.kind === 'alert-detail' && query.focus === payload.id && entry.rows[0]) {
+            entry.rows[0].status = payload.status
+          }
+        }
       })
       .addMatcher(isAnyOf(endSession, invalidateDirectory, commitChange.fulfilled, loadDashboard.fulfilled), () => ({}))
   },

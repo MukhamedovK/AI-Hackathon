@@ -89,6 +89,7 @@ export function chartSeries(db, productId, range, merchantId = '') {
   // Compare the same canonical product and unit across locations.
   return db.merchants.filter((merchant) => merchant.active && (!merchantId || merchant.id === merchantId))
     .map((merchant) => ({
+      id: merchant.id,
       name: displayName(merchant),
       points: observations.filter((item) => item.merchantId === merchant.id && item.date >= min)
         .sort((a, b) => a.date.localeCompare(b.date))

@@ -6,7 +6,7 @@ import { Edit3, Plus, Search, Star } from 'lucide-react'
 import { commitChange } from '../redux/dashboardSlice.js'
 import { displayName, regionLabel, tenth, typeLabel, unitLabel } from '../data/uzbek.js'
 import { merchantTypes, units } from '../data/market.js'
-import { Editor, Empty, PageTitle, PanelTitle, Status } from '../components/Common.jsx'
+import { Editor, Empty, FeedState, PageTitle, PanelTitle, Status } from '../components/Common.jsx'
 
 const editorTitles = {
   merchant: ['Sotuvchi qo‘shish', 'Sotuvchini tahrirlash'],
@@ -96,7 +96,9 @@ export function Merchants() {
           <td><Status>{item.active ? 'Active' : 'Archived'}</Status></td>
           <td><button className="btn btn-sm btn-ghost" onClick={() => setEditor({ item })} aria-label={`${displayName(item)} — tahrirlash`}><Edit3 size={16} /></button></td>
         </tr>}</ScrollBatch></tbody>
-      </table></div> : <Empty>Filtrlarga mos sotuvchilar topilmadi.</Empty>}
+      </table></div> : <FeedState feed={feed} label="Sotuvchilar yuklanmoqda…">
+        <Empty>Filtrlarga mos sotuvchilar topilmadi.</Empty>
+      </FeedState>}
     </section>
     {editor && <DirectoryEditor item={editor.item} action="merchant" close={() => setEditor(null)} />}
   </>
@@ -134,14 +136,18 @@ export function Catalog({ db }) {
               else setEditor({ item, action: 'product' })
             }} aria-label={`${displayName(item)} — tahrirlash`}><Edit3 size={16} /></button></td>
           </tr>}</ScrollBatch></tbody>
-        </table></div> : <Empty>Filtrlarga mos mahsulotlar topilmadi.</Empty>}
+        </table></div> : <FeedState feed={feed} label="Mahsulotlar yuklanmoqda…">
+          <Empty>Filtrlarga mos mahsulotlar topilmadi.</Empty>
+        </FeedState>}
       </section>
       <section className="surface self-start">
         <PanelTitle title="Toifalar"><button className="btn btn-sm action-secondary" onClick={() => setEditor({ action: 'category' })}><Plus size={16} /> Toifa qo‘shish</button></PanelTitle>
         {categories.rows.length ? <ul className="category-list"><ScrollBatch items={categories.rows} remote={categories.remote}>{(item) => <li key={item.id}>
           <span><strong>{displayName(item)}</strong><small>{(db.productGroups ?? db.products).filter((row) => row.categoryId === item.id).length} ta mahsulot</small></span>
           <button aria-label={`${displayName(item)} — tahrirlash`} className="btn btn-sm btn-ghost" onClick={() => setEditor({ item, action: 'category' })}><Edit3 size={16} /></button>
-        </li>}</ScrollBatch></ul> : <Empty>Boshlash uchun toifa qo‘shing.</Empty>}
+        </li>}</ScrollBatch></ul> : <FeedState feed={categories} label="Toifalar yuklanmoqda…">
+          <Empty>Boshlash uchun toifa qo‘shing.</Empty>
+        </FeedState>}
       </section>
     </div>
     {group && <Editor title={`${displayName(group)} — sotuvchini tanlang`} close={() => setGroup(null)}>

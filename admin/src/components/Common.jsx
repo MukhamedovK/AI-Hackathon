@@ -1,4 +1,5 @@
 import { ScrollBatch } from './ScrollBatch.jsx'
+import { Loading } from './Loading.jsx'
 import { useEffect, useRef } from 'react'
 import { ArrowDownToLine, X } from 'lucide-react'
 import { decimal, displayName, sourceLabel, statusLabel, unitLabel } from '../data/uzbek.js'
@@ -23,10 +24,21 @@ export function Empty({ children }) {
   return <p className="empty">{children}</p>
 }
 
+export function FeedState({ feed, label, className = 'empty', children }) {
+  if (feed.rows.length) return children
+  if (feed.remote.busy) return <Loading className={className}>{label}</Loading>
+  if (feed.error) return <div className={className} role="alert">
+    <p>{feed.error}</p><button type="button" className="btn btn-outline btn-sm mt-2" onClick={feed.retry}>Qayta urinish</button>
+  </div>
+  return children
+}
+
 export function OffersTable({ db, offers, remote }) {
   const products = Object.fromEntries(db.products.map((item) => [item.id, item]))
   const merchants = Object.fromEntries(db.merchants.map((item) => [item.id, item]))
-  if (!offers.length) return <Empty>Filtrlarga mos narx yozuvlari topilmadi.</Empty>
+  if (!offers.length) return remote?.busy
+    ? <Loading className="empty">Takliflar yuklanmoqda…</Loading>
+    : <Empty>Filtrlarga mos narx yozuvlari topilmadi.</Empty>
   return <div className="table-scroll"><table className="table market-table">
     <thead><tr><th>Mahsulot</th><th>Sotuvchi</th><th>Qadoq narxi</th><th>Birlik narxi</th><th>Kuzatuv sanasi</th><th>Manba</th></tr></thead>
     <tbody><ScrollBatch items={offers} as="tr" columns={6} remote={remote}>{(item) => <tr key={item.id}>
