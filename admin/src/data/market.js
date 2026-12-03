@@ -1,9 +1,12 @@
-import { displayName, uzbekNumber } from './uzbek.js'
+import { uzbekNumber } from './uzbek.js'
 
 export const merchantTypes = ['Company', 'Retail chain', 'Market', 'Local shop']
 export const units = ['kg', 'l', 'item']
 export const money = uzbekNumber({ maximumFractionDigits: 0 })
-export const asMoney = (value) => `${money.format(value)} so‘m`
+export const asMoney = (value, language = 'uz') => {
+  const currency = { en: 'UZS', ru: 'сум', uz: 'so‘m' }
+  return `${money.format(value, language)} ${currency[language]}`
+}
 export const unitPrice = (observation) => observation.price / observation.quantity
 
 export function normalizeName(value) {
@@ -13,9 +16,15 @@ export function normalizeName(value) {
 const months = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr']
 const shortMonths = ['yan', 'fev', 'mart', 'apr', 'may', 'iyun', 'iyul', 'avg', 'sent', 'okt', 'noy', 'dek']
 
-export function dateLabel(value, { month = 'short', year, hour } = {}) {
+export function dateLabel(value, { month = 'short', year, hour } = {}, language = 'uz') {
   const date = new Date(value)
   if (!Number.isFinite(date.getTime())) return '—'
+  if (language !== 'uz') {
+    return new Intl.DateTimeFormat(language, {
+      timeZone: 'UTC', day: 'numeric', month, year,
+      ...(hour && { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+    }).format(date)
+  }
   const monthName = (month === 'long' ? months : shortMonths)[date.getUTCMonth()]
   const day = `${date.getUTCDate()}-${monthName}`
   const fullDate = year ? `${date.getUTCFullYear()}-yil ${day}` : day
@@ -77,24 +86,6 @@ export function productObservations(db, productId) {
     if (!daily.has(key) || unitPrice(row) < unitPrice(daily.get(key))) daily.set(key, row)
   }
   return [...daily.values()]
-}
-
-export function chartSeries(db, productId, range, merchantId = '') {
-  const observations = productObservations(db, productId)
-  if (!observations.length) return []
-  const latest = observations.reduce((max, item) => item.date > max ? item.date : max, observations[0].date)
-  const start = new Date(latest)
-  start.setUTCDate(start.getUTCDate() - range + 1)
-  const min = start.toISOString().slice(0, 10)
-  // Compare the same canonical product and unit across locations.
-  return db.merchants.filter((merchant) => merchant.active && (!merchantId || merchant.id === merchantId))
-    .map((merchant) => ({
-      id: merchant.id,
-      name: displayName(merchant),
-      points: observations.filter((item) => item.merchantId === merchant.id && item.date >= min)
-        .sort((a, b) => a.date.localeCompare(b.date))
-        .map((item) => ({ date: item.date, value: unitPrice(item) })),
-    })).filter(({ points }) => points.length)
 }
 
 export function validDate(value) {

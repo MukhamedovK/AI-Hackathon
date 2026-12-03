@@ -175,8 +175,11 @@ export const schemas = {
   AdminOverview: object({
     offers: array(ref('AdminPrice')), offerCount: int, observationCount: int,
     latestDate: { ...date, nullable: true }, alerts: array(ref('Alert')), alertCount: int,
+    regionalAlerts: object({ days: int,
+      areas: array(object({ code: string, name: string, maxChange: { ...number, nullable: true }, count: int })) }),
   }),
   BranchOption: object({ ...entity, branchId: id, ...location, company: string }, ['id', 'name', 'branchId', 'address']),
+  BranchDirectoryEntry: object({ id, name: string, company: string }),
   CsvPreviewInput: strict({
     source: text(150), sourceText: { ...text(300_000), example: 'merchant,product,price,quantity,date\nExample Market,Apples,12000,1,2026-12-03' },
   }),
@@ -212,10 +215,13 @@ export const schemas = {
   AlertDetail: object({
     ...alertFields, description: string, priceHistory: array(pricePoint), category: string, region: string,
   }, Object.keys(alertFields)),
+  ProductPriceEvent: object({ observedAt: timestamp, price: number }),
+  BranchChart: object({ id, name: string, company: string, points: array(object({ date, price: number, observedAt: timestamp }, ['date', 'price'])) }),
   AdminFeed: object({
     rows: {
       anyOf: ['AdminOverview', 'AdminProductGroup', 'AdminMerchant', 'NamedItem', 'AdminPrice',
-        'AdminImport', 'Alert', 'CompetitionSignal', 'AlertDetail', 'BranchOption', 'BranchObservation'].map((name) => array(ref(name))),
+        'AdminImport', 'Alert', 'CompetitionSignal', 'AlertDetail', 'BranchOption', 'BranchDirectoryEntry', 'BranchObservation', 'BranchChart',
+        'ProductPriceEvent'].map((name) => array(ref(name))),
     },
     total: int, nextOffset: { ...int, nullable: true },
   }, ['rows']),

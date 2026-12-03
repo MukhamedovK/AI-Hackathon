@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { loadFeed } from '../redux/feedsSlice.js'
 
-export function useFeed(params) {
+export function useFeed(params, { refreshOnFocus = false } = {}) {
   const dispatch = useDispatch()
   const key = params ? JSON.stringify(Object.fromEntries(Object.keys(params).sort()
     .filter((field) => params[field] != null && params[field] !== '')
@@ -21,6 +21,15 @@ export function useFeed(params) {
     return () => clearTimeout(timer)
   }, [dispatch, key, needsLoad])
 
+  useEffect(() => {
+    if (!key || !refreshOnFocus) return
+    const reload = () => dispatch(loadFeed({ key, force: true }))
+    // Refresh a cached price series when this view opens or its filters change.
+    reload()
+    window.addEventListener('focus', reload)
+    return () => window.removeEventListener('focus', reload)
+  }, [dispatch, key, refreshOnFocus])
+
   const busy = needsLoad || Boolean(cached?.requestId)
   const hasMore = !cached?.error && cached?.nextOffset != null
   const load = () => {
@@ -33,7 +42,7 @@ export function useFeed(params) {
     if (key) dispatch(loadFeed({ key, force: true }))
   }
   return {
-    rows: cached?.rows ?? [], total: cached?.total ?? 0, error: cached?.error, retry, refresh,
+    rows: cached?.rows ?? [], total: cached?.total ?? 0, legacy: cached?.legacy === true, error: cached?.error, retry, refresh,
     remote: { hasMore, busy, load },
   }
 }

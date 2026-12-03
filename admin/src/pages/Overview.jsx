@@ -1,86 +1,82 @@
+import { usePreferences } from '../data/preferences.js'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Activity, ArrowUpRight, Bell, Boxes, CalendarDays, Store, UploadCloud } from 'lucide-react'
-import { displayName, tenth } from '../data/uzbek.js'
-import { chartSeries, dateLabel, money } from '../data/market.js'
+import { ArrowUpRight, CalendarDays, TriangleAlert, UploadCloud } from 'lucide-react'
+import { displayName, tenth, unitLabel } from '../data/uzbek.js'
+import { asMoney, dateLabel, unitPrice } from '../data/market.js'
 import { useFeed } from '../data/useFeed.js'
-import { Empty, ExportPrices, FeedState, OffersTable, PageTitle, PanelTitle } from '../components/Common.jsx'
+import { Empty, ExportPrices, OffersTable, PageTitle, PanelTitle } from '../components/Common.jsx'
 import { Loading, LoadingSpinner } from '../components/Loading.jsx'
-import { PriceChart } from '../components/PriceChart.jsx'
+import { BranchCharts } from '../components/BranchCharts.jsx'
+import { ProductPriceHistory } from '../components/ProductPriceHistory.jsx'
+import { AreaEscalationMap } from '../components/AreaEscalationMap.jsx'
+
+function OverviewAlerts({ alerts, loading, error }) {
+  const { t, language } = usePreferences()
+  const warnings = alerts.filter(({ change }) => change > 0).slice(0, 2)
+  return <section className="mb-5" aria-labelledby="overview-alerts-title">
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <h2 id="overview-alerts-title" className="text-lg font-semibold">{t('So‘nggi narx ogohlantirishlari')}</h2>
+      <Link to="/alerts" className="text-link text-sm">{t('Barcha ogohlantirishlarni ko‘rish')}</Link>
+    </div>
+    {warnings.length ? <ul className="grid gap-3">{warnings.map((alert) => {
+      const product = displayName(alert.product)
+      const merchant = displayName(alert.merchant)
+      const percent = tenth.format(alert.change, language)
+      const before = alert.previous && unitPrice(alert.previous)
+      const after = alert.current && unitPrice(alert.current)
+      return <li key={alert.id}>
+        <Link className="overview-warning" to={`/alerts?focus=${encodeURIComponent(alert.id)}`}>
+          <span className="warning-icon" aria-hidden="true"><TriangleAlert size={21} /></span>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-base font-semibold">{product}</h3>
+            <p className="mt-1 text-sm">{[merchant, alert.branch?.name].filter(Boolean).join(' · ')}</p>
+            <p className="mt-2 text-sm">{t('{0} {1} narxini {2}% ga oshirdi.', merchant, product, percent)}</p>
+          </div>
+          <div className="warning-price flex flex-wrap items-center gap-x-3 gap-y-1">
+            {Number.isFinite(before) && Number.isFinite(after) && <span className="text-sm tabular-nums">
+              {asMoney(before, language)} → {asMoney(after, language)} / {t(unitLabel(alert.product?.unit))}
+            </span>}
+            <strong className="warning-percent tabular-nums">+{percent}%</strong>
+            <ArrowUpRight size={17} aria-hidden="true" />
+          </div>
+        </Link>
+      </li>
+    })}</ul> : loading ? <Loading className="p-4">{t('Ogohlantirishlar yuklanmoqda…')}</Loading>
+      : !error && <Empty>{t('Tekshirilishi kerak bo‘lgan ogohlantirishlar yo‘q.')}</Empty>}
+  </section>
+}
 
 export function Overview({ db }) {
+  const { t, language } = usePreferences()
   const products = (db.productGroups ?? db.products).filter(({ active }) => active)
   const [selection, setSelection] = useState('')
   const selected = products.find(({ id }) => id === selection) ?? products[0]
-  const [range, setRange] = useState(30)
   const overview = useFeed({ kind: 'overview' })
-  const chart = useFeed(selected ? { kind: 'chart', product: selected.id } : null)
   const overviewLoading = overview.remote.busy && !overview.rows.length
-  const { offers = [], latestDate: latest, alerts = [], observationCount = 0,
-    offerCount = 0, alertCount = 0 } = overview.rows[0] ?? {}
-  const counts = [
-    { title: 'Faol sotuvchilar', value: db.merchants.filter(({ active }) => active).length, detail: `${db.merchants.length} ta ro‘yxatdan o‘tgan savdo nuqtasi`, icon: Store, tone: 'indigo' },
-    { title: 'Kuzatilayotgan mahsulotlar', value: products.length, detail: `${db.categories.length} ta toifada`, icon: Boxes, tone: 'blue' },
-    { title: 'Narx kuzatuvlari', value: overviewLoading ? null : observationCount,
-      detail: overviewLoading ? 'Yuklanmoqda…' : `${offerCount} ta amaldagi taklif`, icon: Activity, tone: 'green' },
-    { title: 'Tekshiriladigan ogohlantirishlar', value: overviewLoading ? null : alertCount, detail: 'Ochiq yoki tekshirilmoqda', icon: Bell, tone: 'amber' },
-  ]
+  const { offers = [], latestDate: latest, alerts = [], regionalAlerts } = overview.rows[0] ?? {}
 
   return <>
-    <PageTitle title="Bozorning umumiy ko‘rinishi" help="Chakana narxlar, sotuvchilar faolligi va tekshirilishi kerak bo‘lgan o‘zgarishlarni kuzating.">
-      <Link to="/imports" className="btn btn-primary"><UploadCloud size={18} /> Narxlarni import qilish</Link>
+    <PageTitle title={t('Bozorning umumiy ko‘rinishi')} help={t('Chakana narxlar, sotuvchilar faolligi va tekshirilishi kerak bo‘lgan o‘zgarishlarni kuzating.')}>
+      <Link to="/imports" className="btn btn-primary"><UploadCloud size={18} />{' ' + t('Narxlarni import qilish')}</Link>
     </PageTitle>
     {overview.error && <div role="alert" className="alert alert-error mb-4">
-      <span>{overview.error}</span><button type="button" className="btn btn-sm" onClick={overview.retry}>Qayta urinish</button>
+      <span>{t(overview.error)}</span><button type="button" className="btn btn-sm" onClick={overview.retry}>{t('Qayta urinish')}</button>
     </div>}
     <div className="summary-strip">
-      <span><CalendarDays size={17} /><strong>So‘nggi kuzatuv</strong> {overviewLoading
-        ? <span className="inline-flex items-center gap-2" role="status"><LoadingSpinner /> Yuklanmoqda…</span>
-        : latest ? dateLabel(latest, { month: 'long', day: 'numeric', year: 'numeric' }) : 'Ma’lumot yo‘q'}</span>
-      <span className="hidden sm:inline-flex">Narxlar so‘mda</span>
+      <span><CalendarDays size={17} /><strong>{t('So‘nggi kuzatuv')}</strong> {overviewLoading
+        ? <span className="inline-flex items-center gap-2" role="status"><LoadingSpinner />{' ' + t('Yuklanmoqda…')}</span>
+        : latest ? dateLabel(latest, { month: 'long', day: 'numeric', year: 'numeric' }, language) : t('Ma’lumot yo‘q')}</span>
+      <span className="hidden sm:inline-flex">{t('Narxlar so‘mda')}</span>
     </div>
-    <dl className="metric-grid">
-      {counts.map(({ title, value, detail, icon: Icon, tone }) => <div className="surface metric" key={title}>
-        <div className="metric-header"><dt>{title}</dt><span className={`metric-icon ${tone}`}><Icon size={19} /></span></div>
-        <dd>{value === null ? <LoadingSpinner /> : money.format(value)}</dd><p>{detail}</p>
-      </div>)}
-    </dl>
-    <div className="overview-grid">
-      <section className="surface min-w-0">
-        <PanelTitle title="Narxlar dinamikasi" help="Sotuvchilarning birlik narxlarini taqqoslang.">
-          <div className="chart-filters">
-            <select className="select select-sm" aria-label="Grafik uchun mahsulot" value={selected?.id ?? ''} onChange={(event) => setSelection(event.target.value)}>
-              {!selected && <option value="">Mahsulotlar yo‘q</option>}
-              {products.map((product) => <option value={product.id} key={product.id}>{displayName(product)}</option>)}
-            </select>
-            <select className="select select-sm" aria-label="Grafik davri" value={range} onChange={(event) => setRange(Number(event.target.value))}>
-              <option value="14">14 kun</option><option value="30">30 kun</option><option value="90">90 kun</option>
-            </select>
-          </div>
-        </PanelTitle>
-        <div className="chart-wrap">
-          <FeedState feed={chart} className="chart-loading" label="Narxlar grafigi yuklanmoqda…">
-            <PriceChart series={selected ? chartSeries({ ...db, observations: chart.rows }, selected.id, range) : []} unit={selected?.unit} />
-          </FeedState>
-        </div>
-      </section>
-      <section className="surface watchlist">
-        <PanelTitle title="Kuzatuv ro‘yxati" help="Tekshirilishi kerak bo‘lgan so‘nggi narx oshishlari." />
-        {alerts.length ? <ul className="watch-list">{alerts.slice(0, 4).map((alert) => <li key={alert.id}>
-          <Link to={`/alerts?focus=${encodeURIComponent(alert.id)}`}>
-            <span className="watch-icon"><ArrowUpRight size={17} /></span>
-            <span className="watch-label"><strong>{displayName(alert.product)}</strong><small>{displayName(alert.merchant)} · {dateLabel(alert.current.date)}</small></span>
-            <span className="change-pill">{alert.change > 0 ? '+' : ''}{tenth.format(alert.change)}%</span>
-          </Link>
-        </li>)}</ul> : overviewLoading ? <Loading className="empty">Ogohlantirishlar yuklanmoqda…</Loading>
-          : !overview.error && <Empty>Tekshirilishi kerak bo‘lgan ogohlantirishlar yo‘q.</Empty>}
-        <div className="panel-footer"><Link to="/alerts" className="text-link">Barcha ogohlantirishlarni ko‘rish</Link></div>
-      </section>
-    </div>
+    <OverviewAlerts alerts={alerts} loading={overviewLoading} error={overview.error} />
+    <AreaEscalationMap report={regionalAlerts} busy={overviewLoading} error={overview.error} />
+    <BranchCharts products={products} product={selected} onProductChange={setSelection} />
+    <ProductPriceHistory db={db} product={selected} />
     <section className="surface">
-      <PanelTitle title="So‘nggi takliflar" help="Har bir sotuvchining mahsulot bo‘yicha eng so‘nggi narxi."><ExportPrices db={db} offers={offers} /></PanelTitle>
-      {(!overview.error || offers.length > 0) && <OffersTable db={db} offers={offers.slice(0, 6)} remote={overview.remote} />}
-      <div className="panel-footer"><Link to="/prices" className="text-link">Narxlar monitoringini ochish</Link></div>
+        <PanelTitle title={t('So‘nggi takliflar')} help={t('Har bir sotuvchining mahsulot bo‘yicha eng so‘nggi narxi.')}><ExportPrices db={db} offers={offers} /></PanelTitle>
+        {(!overview.error || offers.length > 0) && <OffersTable db={db} offers={offers.slice(0, 6)} remote={overview.remote} />}
+        <div className="panel-footer"><Link to="/prices" className="text-link">{t('Narxlar monitoringini ochish')}</Link></div>
     </section>
   </>
 }

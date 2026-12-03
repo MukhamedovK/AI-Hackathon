@@ -33,6 +33,10 @@ The static datasets in the two frontends are demo fixtures. Their synthetic pric
 
 ## Branch Price Monitoring
 
+- Merchant price or discount changes append an effective unit price with a timestamp to `ProductPriceEvent`, linked to the product. The five most recent changes remain on the product for alert summaries. Repeating the same effective price does not append a new event.
+- `GET /api/admin/feed?kind=product-price-history&productId=<listing-id>&days=30` returns individual changes with timestamps, including multiple changes on the same day. It also reads surviving legacy merchant observations and product summaries. The supported periods are 1–90 Tashkent calendar days or `all`.
+- The branch chart returns timestamped observations for `days=1`. Longer periods use each Tashkent calendar day’s last observation.
+
 - `POST /api/admin/marketguard/analyze` runs MarketGuard for an authenticated administrator. The monitoring token can run the same scan through `POST /api/monitoring/analyze`. Accepts optional `productId`, `branchId`, `limit` (1–50, default 25) and `offset`. Use the returned `nextOffset` to continue. The backend calculates branch-scoped inputs from MongoDB and saves flagged observations as deduplicated alerts.
 - Set `MARKETGUARD_API_URL` to the Python service origin and `MARKETGUARD_API_KEY` to the same secret configured in that service. Both settings are server-side. The admin UI calls the Express route from **Ogohlantirishlar**.
 - The public MarketWatch API is `https://ai-hackathon-backend-a5ic.onrender.com/api`. Use that address for the admin UI or the monitoring agent. Set `MARKETGUARD_API_URL` to the separate Python service origin.

@@ -11,6 +11,8 @@ import { Company } from '../models/company.js';
 import { Product } from '../models/product.js';
 import { objectId } from '../routers/catalog-shared.js';
 import { approvedCompany } from './companies.js';
+import { marketTimezone, pricePeriod } from './price-period.js';
+import canonicalAreas from '../config/areas.json' with { type: 'json' };
 
 export const alertInput = z.strictObject({
   previousObservationId: objectId,
@@ -57,6 +59,67 @@ export async function branchOptions(productIds) {
     id: String(branch._id), branchId: String(branch._id), name: branch.name, address: branch.address,
     coordinates: branch.coordinates, company: branch.company?.name,
   })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+export async function branchChart(query, { limit, offset }, productIds) {
+  const { days, observedAt } = pricePeriod(query.days);
+  if (query.branchId !== undefined && !objectId.safeParse(query.branchId).success) {
+    throw new HttpError(400, 'Invalid branchId.');
+  }
+  if (!productIds.length) return { rows: [], nextOffset: null };
+  const [listings, stockLinks] = await Promise.all([
+    Product.find({ _id: { $in: productIds }, company: { $ne: null } }).select('branch company').lean(),
+    BranchStock.find({ product: { $in: productIds } }).select('product branch').lean(),
+  ]);
+  const byListing = new Map(listings.map(({ _id, company }) => [String(_id), company]));
+  const links = new Map();
+  function linkBranch(company, branch) {
+    if (!company || !branch) return;
+    const key = String(company);
+    if (!links.has(key)) links.set(key, new Set());
+    links.get(key).add(String(branch));
+  }
+  // An explicit listing or inventory assignment counts even when the stock balance is zero.
+  for (const { company, branch } of listings) linkBranch(company, branch);
+  for (const { product, branch } of stockLinks) linkBranch(byListing.get(String(product)), branch);
+  if (!links.size) return { rows: [], nextOffset: null };
+  const branchFilter = {
+    ...(query.branchId && { _id: query.branchId }),
+    $or: [...links].map(([company, ids]) => ({ company, _id: { $in: [...ids] } })),
+  };
+  const branches = await Branch.find(branchFilter)
+    .select('name company').sort({ company: 1, name: 1, _id: 1 }).skip(offset).limit(limit + 1)
+    .populate('company', 'name').lean();
+  const page = branches.slice(0, limit);
+
+  const filter = {
+    productId: { $in: productIds.map((id) => new Types.ObjectId(id)) },
+    branchId: { $in: page.map(({ _id }) => _id) },
+    observedAt,
+  };
+  const calendarDate = { $dateToString: { date: '$observedAt', format: '%Y-%m-%d', timezone: marketTimezone } };
+  const unitPrice = { $divide: ['$price', '$quantity'] };
+  const chartStages = days === 1 ? [
+    { $sort: { observedAt: 1, _id: 1 } },
+    { $group: { _id: '$branchId', points: { $push: { date: calendarDate, observedAt: '$observedAt', price: unitPrice } } } },
+  ] : [
+    { $sort: byTime },
+    // Use the last recorded unit price per branch and Tashkent calendar day.
+    { $group: {
+      _id: { branch: '$branchId', date: calendarDate },
+      price: { $first: unitPrice },
+    } },
+    { $sort: { '_id.date': 1 } },
+    { $group: { _id: '$_id.branch', points: { $push: { date: '$_id.date', price: '$price' } } } },
+  ];
+  const history = page.length ? await BranchPriceObservation.aggregate([
+    { $match: filter }, ...chartStages,
+  ]).option({ maxTimeMS: 5000 }) : [];
+  const byBranch = new Map(history.map(({ _id, points }) => [String(_id), points]));
+  const rows = page.map(({ _id, name, company }) => ({
+    id: String(_id), name, company: company?.name ?? '', points: byBranch.get(String(_id)) ?? [],
+  }));
+  return { rows, nextOffset: branches.length > limit ? offset + limit : null };
 }
 
 export async function addBranchObservation(input) {
@@ -114,6 +177,7 @@ export async function createAlert(input) {
 
 export async function alertFeed(query, { offset, limit }) {
   const filter = query.open ? { status: { $in: ['Open', 'Investigating'] } } : {};
+  if (query.positive === true) filter.change = { $gt: 0 };
   if (query.status) {
     if (!alertStatuses.includes(query.status)) throw new HttpError(400, 'Invalid alert status.');
     if (query.open && query.status === 'Closed') return { rows: [], total: 0, nextOffset: null };
@@ -128,6 +192,30 @@ export async function alertFeed(query, { offset, limit }) {
     Alert.countDocuments(filter),
   ]);
   return { rows: rows.map(toAlert), total, nextOffset: offset + limit < total ? offset + limit : null };
+}
+
+export async function areaEscalations() {
+  const { days, observedAt } = pricePeriod(30);
+  const localDay = (date) => date.toLocaleDateString('en-CA', { timeZone: marketTimezone });
+  const groups = await Alert.aggregate([
+    { $match: { change: { $gt: 0 }, $or: [
+      { 'current.observedAt': observedAt },
+      { 'current.observedAt': null, 'current.date': { $gte: localDay(observedAt.$gte), $lte: localDay(observedAt.$lte) } },
+    ] } },
+    { $lookup: { from: Branch.collection.name, localField: 'branchId', foreignField: '_id', as: 'branch' } },
+    { $unwind: '$branch' },
+    { $match: { 'branch.area': { $ne: null }, $expr: { $eq: ['$branch.company', '$companyId'] } } },
+    { $group: { _id: '$branch.area', maxChange: { $max: '$change' }, count: { $sum: 1 } } },
+    { $lookup: { from: Area.collection.name, localField: '_id', foreignField: '_id', as: 'area' } },
+    { $unwind: '$area' },
+    { $project: { _id: 0, code: '$area.code', maxChange: 1, count: 1 } },
+  ]);
+  const byCode = new Map(groups.map((area) => [area.code, area]));
+  return {
+    days, areas: canonicalAreas.map(({ code, name }) => ({
+      code, name, maxChange: byCode.get(code)?.maxChange ?? null, count: byCode.get(code)?.count ?? 0,
+    })),
+  };
 }
 
 export async function alertDetails(id) {

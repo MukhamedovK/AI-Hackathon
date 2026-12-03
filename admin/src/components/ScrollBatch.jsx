@@ -1,9 +1,11 @@
+import { usePreferences } from '../data/preferences.js'
 import { useEffect, useRef, useState } from 'react'
 import { LoadingSpinner } from './Loading.jsx'
 
 const pageSize = 20
 
 export function ScrollBatch({ items, children, as: Element = 'li', columns, remote }) {
+  const { t } = usePreferences()
   const [limit, setLimit] = useState(pageSize)
   const sentinel = useRef(null)
   const hasMore = remote ? remote.hasMore : items.length > limit
@@ -24,7 +26,7 @@ export function ScrollBatch({ items, children, as: Element = 'li', columns, remo
 
   const control = <button ref={sentinel} type="button" className="btn btn-outline btn-sm my-3"
     disabled={busy} onClick={load ?? (() => setLimit((current) => current + pageSize))}>
-    {busy ? <><LoadingSpinner /> Yuklanmoqda…</> : 'Yana 20 ta ko‘rsatish'}
+    {busy ? <><LoadingSpinner />{' ' + t('Yuklanmoqda…')}</> : t('Yana 20 ta ko‘rsatish')}
   </button>
 
   return <>

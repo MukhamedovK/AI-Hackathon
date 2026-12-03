@@ -16,6 +16,7 @@ import { PriceImport } from './models/price-import.js';
 import { PriceObservation } from './models/price-observation.js';
 import { Product } from './models/product.js';
 import { ProductOpen } from './models/product-open.js';
+import { ProductPriceEvent } from './models/product-price-event.js';
 import { Rating } from './models/rating.js';
 import { RefreshSession } from './models/refresh-session.js';
 import { Sale } from './models/sale.js';
@@ -63,6 +64,7 @@ async function start() {
     PriceObservation.init(),
     Product.init(),
     ProductOpen.init(),
+    ProductPriceEvent.init(),
     Rating.init(),
     Sale.init(),
   ]);

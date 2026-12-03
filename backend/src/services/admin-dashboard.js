@@ -7,10 +7,11 @@ import { PriceObservation } from '../models/price-observation.js';
 import { Product } from '../models/product.js';
 import { approvedCompany } from './companies.js';
 import { demoCategoryIds, demoCompanyIds } from './market-provenance.js';
-import { listingPrice, listingSource } from './price-monitoring.js';
+import { listingPrice, listingSource, productPriceHistory } from './price-monitoring.js';
 import { Area } from '../models/area.js';
+import { Branch } from '../models/branch.js';
 import { listingBranches } from './branch-locations.js';
-import { alertDetails, alertFeed, branchHistory, branchOptions } from './alerts.js';
+import { alertDetails, alertFeed, areaEscalations, branchChart, branchHistory, branchOptions } from './alerts.js';
 import { competitionFeed } from './competition-signals.js';
 import { HttpError } from '../http.js';
 import { objectId } from '../routers/catalog-shared.js';
@@ -147,6 +148,14 @@ export async function dashboardFeed(query, { limit, offset }, existingDirectory)
   const page = (rows, total = rows.length) => ({ rows, total, nextOffset: offset + limit < total ? offset + limit : null });
   if (query.kind === 'alerts') return alertFeed(query, { limit, offset });
   if (query.kind === 'competition-signals') return competitionFeed({ limit, offset });
+  if (query.kind === 'product-price-history') return productPriceHistory(query, { limit, offset });
+  if (query.kind === 'branch-directory') {
+    // Filter labels come from the branch registry, independently of price observations.
+    const branches = await Branch.find().select('name company').populate('company', 'name').lean();
+    const rows = branches.map(({ _id, name, company }) => ({ id: String(_id), name, company: company?.name ?? '' }))
+      .sort((a, b) => a.company.localeCompare(b.company) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    return { rows, total: rows.length, nextOffset: null };
+  }
   if (query.kind === 'branch-prices' && !query.group) return branchHistory(query, { limit, offset });
   if (query.kind === 'alert-detail') {
     if (!objectId.safeParse(query.focus).success) throw new HttpError(400, 'Invalid alert ID.');
@@ -162,20 +171,22 @@ export async function dashboardFeed(query, { limit, offset }, existingDirectory)
     })), total);
   }
   const directory = existingDirectory ?? await readDirectory();
-  if (query.kind === 'branch-options' || query.kind === 'branch-prices') {
+  if (['branch-options', 'branch-prices', 'branch-chart'].includes(query.kind)) {
     const group = directory.productGroups.find(({ listingIds }) => listingIds.includes(query.group ?? query.product));
+    if (query.kind === 'branch-chart') return branchChart(query, { limit, offset }, group?.listingIds ?? []);
     if (query.kind === 'branch-prices') return branchHistory({ branchId: query.branchId }, { limit, offset }, group?.listingIds ?? []);
     const rows = group ? await branchOptions(group.listingIds) : [];
     return { rows, total: rows.length, nextOffset: null };
   }
   if (query.kind === 'overview') {
-    const [offers, history, alerts] = await Promise.all([
+    const [offers, history, alerts, regionalAlerts] = await Promise.all([
       dashboardFeed({ kind: 'offers' }, { limit: 6, offset: 0 }, directory),
       dashboardFeed({ kind: 'history' }, { limit: 1, offset: 0 }, directory),
-      alertFeed({ open: '1' }, { limit: 4, offset: 0 }),
+      alertFeed({ open: '1', positive: true }, { limit: 2, offset: 0 }),
+      areaEscalations(),
     ]);
     return page([{ offers: offers.rows, offerCount: offers.total, observationCount: history.total,
-      latestDate: history.rows[0]?.date ?? null, alerts: alerts.rows, alertCount: alerts.total }]);
+      latestDate: history.rows[0]?.date ?? null, alerts: alerts.rows, alertCount: alerts.total, regionalAlerts }]);
   }
   if (['products', 'merchants', 'categories'].includes(query.kind)) {
     const entries = query.kind === 'products' ? directory.productGroups : directory[query.kind];

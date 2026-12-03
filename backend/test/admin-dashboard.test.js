@@ -17,6 +17,7 @@ import { MarketEntry } from '../src/models/market-entry.js';
 import { PriceImport } from '../src/models/price-import.js';
 import { PriceObservation } from '../src/models/price-observation.js';
 import { Product } from '../src/models/product.js';
+import { ProductPriceEvent } from '../src/models/product-price-event.js';
 import { Rating } from '../src/models/rating.js';
 import { RefreshSession } from '../src/models/refresh-session.js';
 import { Sale } from '../src/models/sale.js';
@@ -37,7 +38,7 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
       await mongoose.disconnect();
     }
   });
-  await Promise.all([Alert, Area, Branch, BranchPriceObservation, BranchStock, Category, Company, MarketEntry, PriceImport, PriceObservation, Product, Rating, RefreshSession, Sale, User]
+  await Promise.all([Alert, Area, Branch, BranchPriceObservation, BranchStock, Category, Company, MarketEntry, PriceImport, PriceObservation, Product, ProductPriceEvent, Rating, RefreshSession, Sale, User]
     .map((Model) => Model.init()));
 
   const company = await Company.create({
@@ -331,6 +332,18 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
   }
   const productWithHistory = await Product.findById(stock.productId).lean();
   assert.deepEqual(productWithHistory.priceHistory.map(({ price }) => price), [18000, 19000, 20000, 21000, 22000]);
+  const productHistoryPath = '/feed?kind=product-price-history&productId=' + stock.productId;
+  const dailyEvents = await api('GET', productHistoryPath + '&days=1');
+  assert.equal(dailyEvents.status, 200);
+  const savedPrices = dailyEvents.body.rows.map(({ price }) => price);
+  assert.deepEqual(savedPrices.filter((price) => [17000, 18000, 19000, 20000, 21000, 22000].includes(price)),
+    [22000, 21000, 20000, 19000, 18000, 17000]);
+  const olderEvent = new Date(Date.now() - 10 * 86_400_000);
+  await ProductPriceEvent.create({ productId: stock.productId, observedAt: olderEvent, price: 9000 });
+  const monthlyEvents = await api('GET', productHistoryPath + '&days=30');
+  assert.ok(monthlyEvents.body.rows.some(({ observedAt, price }) => observedAt === olderEvent.toISOString() && price === 9000));
+  const todayEvents = await api('GET', productHistoryPath + '&days=1');
+  assert.ok(!todayEvents.body.rows.some(({ price }) => price === 9000));
   const updatedDetails = (await api('GET', '/feed?kind=alert-detail&focus=' + alert.id)).body.rows[0];
   assert.deepEqual(updatedDetails.priceHistory.map(({ price }) => price), [18000, 19000, 20000, 21000, 22000]);
   const today = new Date();
@@ -372,6 +385,88 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
   const retry = await request('POST', '/monitoring/analyze', scan, monitoringAgentToken);
   assert.equal(retry.body.summary.alertsExisting, 1);
   assert.equal(await Alert.countDocuments(), 2);
+
+  const tashkentDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tashkent' });
+  const startInTashkent = Date.parse(tashkentDate + 'T00:00:00+05:00');
+  const dayMs = 86_400_000;
+  const yesterday = new Date(Date.parse(tashkentDate) - dayMs).toISOString().slice(0, 10);
+  const chartBranches = await Branch.insertMany(Array.from({ length: 19 }, (_, index) =>
+    ({ ...branchInput, name: 'Chart fixture ' + index, company: company._id })));
+  await BranchStock.insertMany(chartBranches.map(({ _id }) =>
+    ({ product: stock.productId, branch: _id, quantityMilli: 0 })));
+  await BranchPriceObservation.insertMany([
+    { branchId, offsetMs: -dayMs, price: 18000 },
+    { branchId, offsetMs: -2 * 60 * 60 * 1000, price: 44000 },
+    { branchId: secondBranchId, offsetMs: -dayMs, price: 34000 },
+    ...chartBranches.map(({ id }) => ({ branchId: id, offsetMs: -dayMs, price: 20000 })),
+  ].map(({ branchId: branch, offsetMs, price }) => ({
+    branchId: branch, productId: stock.productId, companyId: company._id,
+    observedAt: new Date(startInTashkent + offsetMs), price, quantity: 2, source: 'Chart fixture',
+  })));
+  const chartPath = '/feed?kind=branch-chart&group=' + stock.productId;
+  const firstChart = await api('GET', chartPath + '&limit=20&days=2');
+  const nextChart = await api('GET', chartPath + '&limit=20&days=2&offset=20');
+  assert.deepEqual([firstChart.status, nextChart.status], [200, 200]);
+  assert.deepEqual([firstChart.body.nextOffset, nextChart.body.nextOffset], [20, null]);
+  assert.equal(firstChart.body.rows.length, 20);
+  assert.deepEqual(new Set([...firstChart.body.rows, ...nextChart.body.rows].map(({ id }) => id)),
+    new Set([branchId, secondBranchId, ...chartBranches.map(({ id }) => id)]));
+  const filtered = (await api('GET', chartPath + '&days=2&branchId=' + branchId)).body.rows;
+  assert.deepEqual(filtered.map(({ id }) => id), [branchId]);
+  assert.deepEqual(filtered[0].points.find(({ date }) => date === yesterday), { date: yesterday, price: 22000 });
+  const todayOnly = (await api('GET', chartPath + '&days=1&branchId=' + branchId)).body.rows;
+  assert.ok(todayOnly.every(({ points }) => points.every(({ date }) => date === tashkentDate)));
+  const intradayPrices = todayOnly[0].points.map(({ price, observedAt }) => {
+    assert.ok(Number.isFinite(Date.parse(observedAt)));
+    return price;
+  });
+  assert.ok(intradayPrices.includes(17000) && intradayPrices.includes(22000));
+  const allDays = (await api('GET', chartPath + '&days=all&branchId=' + branchId)).body.rows;
+  assert.ok(allDays[0].points.some(({ date }) => date === '2025-03-02'));
+  const unobserved = await Branch.create({ ...branchInput, company: company._id, name: 'No price observations' });
+  const directory = await api('GET', '/feed?kind=branch-directory&limit=20&product=' + productId);
+  assert.equal(directory.status, 200);
+  assert.equal(directory.body.nextOffset, null);
+  assert.equal(directory.body.rows.length, await Branch.countDocuments());
+  assert.deepEqual(directory.body.rows.find(({ id }) => id === unobserved.id),
+    { id: unobserved.id, name: unobserved.name, company: company.name });
+  assert.deepEqual((await api('GET', chartPath + '&days=30&branchId=' + unobserved.id)).body.rows, []);
+  await BranchStock.create({ product: stock.productId, branch: unobserved._id, quantityMilli: 0 });
+  assert.deepEqual((await api('GET', chartPath + '&days=30&branchId=' + unobserved.id)).body.rows,
+    [{ id: unobserved.id, name: unobserved.name, company: company.name, points: [] }]);
+  const missingHistory = (await api('GET', '/feed?kind=branch-chart&group=' + productId)).body;
+  assert.deepEqual(missingHistory.rows, []);
+  assert.equal((await api('GET', chartPath + '&days=91')).status, 400);
+  const noStock = await request('POST', '/products', { ...byWeight, name: 'Out of stock listing', stock: 0 }, merchantToken);
+  assert.equal(noStock.status, 201);
+  const noStockId = noStock.body.product._id;
+  const priceChange = await request('PATCH', '/products/' + noStockId, { price: 18000 }, merchantToken);
+  assert.equal(priceChange.status, 200);
+  const outOfStockChart = await api('GET', '/feed?kind=branch-chart&days=1&group=' + noStockId + '&branchId=' + branchId);
+  assert.deepEqual(outOfStockChart.body.rows[0].points.map(({ price }) => price), [16000, 18000]);
+  assert.equal(await PriceObservation.exists({ productId: noStockId }), null);
+
+  const tashkent = await Area.create({ code: 'tashkent-city', name: 'Toshkent shahri' });
+  await Branch.updateOne({ _id: secondBranchId }, { $set: { area: tashkent._id } });
+  const issuedAt = new Date();
+  const evidenceDate = issuedAt.toLocaleDateString('en-CA', { timeZone: 'Asia/Tashkent' });
+  const sampleAlert = ({ change, status, current }) => ({
+    productId: flagged.productId, branchId: flagged.branchId, companyId: flagged.companyId,
+    product: flagged.product, branch: flagged.branch, merchant: flagged.merchant, previous: flagged.previous,
+    change, status, reason: 'Regional alert fixture', current: { ...flagged.current, id: randomUUID(), ...current },
+  });
+  await Alert.create([
+    sampleAlert({ change: 80, status: 'Closed', current: { date: evidenceDate, observedAt: issuedAt } }),
+    sampleAlert({ change: -10, status: 'Open', current: { date: evidenceDate, observedAt: issuedAt } }),
+    sampleAlert({ change: 95, status: 'Closed', current: { date: '2020-01-01', observedAt: new Date('2020-01-01') } }),
+  ]);
+  const [summary] = (await api('GET', '/feed?kind=overview')).body.rows;
+  assert.equal(summary.regionalAlerts.areas.length, 14);
+  assert.deepEqual(summary.regionalAlerts.areas.find(({ code }) => code === 'tashkent-city'),
+    { code: 'tashkent-city', name: 'Toshkent shahri', maxChange: 80, count: 2 });
+  assert.deepEqual(summary.regionalAlerts.areas.find(({ code }) => code === 'bukhara'),
+    { code: 'bukhara', name: 'Buxoro viloyati', maxChange: null, count: 0 });
+  assert.ok(summary.alerts.length && summary.alerts.every(({ change, status }) => change > 0 && status !== 'Closed'));
 });
 
 test('competition signals require observed independent prices across the window', {

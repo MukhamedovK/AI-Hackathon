@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { trackRequests } from './requestActivity.js'
+import { branchObservationSeries } from './branchCharts.js'
 
 const tokenKey = 'marketwatch-api-session'
 const client = axios.create({
@@ -119,14 +120,65 @@ function snapshot({ data }) {
   return data
 }
 
+let branchFeeds
+function chartFeedKinds() {
+  branchFeeds ??= client.get('/openapi.json').then(({ data }) =>
+    data.paths?.['/admin/feed']?.get?.parameters?.find(({ name }) => name === 'kind')?.schema?.enum ?? [],
+  ).catch((error) => {
+    branchFeeds = undefined
+    throw error
+  })
+  return branchFeeds
+}
+
+async function legacyBranchCharts(product, signal) {
+  const read = async (params) => (await client.get('/admin/feed', { params, signal })).data
+  const options = read({ kind: 'branch-options', product })
+  const history = async () => {
+    const rows = []
+    let offset = 0
+    do {
+      const page = await read({ kind: 'branch-prices', group: product, offset, limit: 50 })
+      rows.push(...page.rows)
+      offset = page.nextOffset
+    } while (offset != null)
+    return rows
+  }
+  const [{ rows: branches }, observations] = await Promise.all([options, history()])
+  return { rows: branchObservationSeries(branches, observations), nextOffset: null }
+}
+
 const collections = { merchant: 'merchants', product: 'products', category: 'categories' }
 export const repository = {
   load: async () => snapshot(await client.get('/admin/snapshot', { params: { compact: 1 } })),
   feed: async (params, signal) => {
+    if (params.kind === 'branch-directory') {
+      const kinds = await chartFeedKinds()
+      if (!kinds.includes('branch-directory') || !kinds.includes('branch-chart')) {
+        return { rows: [], nextOffset: null, legacy: true }
+      }
+    }
+    if (params.kind === 'branch-legacy') return legacyBranchCharts(params.product, signal)
+    if (params.kind === 'product-price-history' && !(await chartFeedKinds()).includes(params.kind)) {
+      return { rows: [], nextOffset: null, legacy: true }
+    }
     const { data } = await client.get('/admin/feed', { params, signal })
     // Older backends may return ordinary price rows for an unknown feed kind.
     if (params.kind === 'competition-signals' && (!Array.isArray(data?.rows) || !data.rows.every(isCompetitionSignal))) {
       throw new Error('Server raqobat signallari uchun mos javob qaytarmadi.')
+    }
+    if (params.kind === 'branch-chart' && (!Array.isArray(data?.rows) || !data.rows.every((row) =>
+      Array.isArray(row?.points) && row.points.every((point) =>
+        typeof point?.date === 'string' && Number.isFinite(Date.parse(point.date)) && Number.isFinite(point.price))))) {
+      throw new Error('Server filial grafiklari uchun mos javob qaytarmadi.')
+    }
+    if (params.kind === 'branch-directory' && (!Array.isArray(data?.rows) || !data.rows.every((row) =>
+      typeof row?.id === 'string' && typeof row.name === 'string' && typeof row.company === 'string'))) {
+      throw new Error('Server filiallar ro‘yxati uchun mos javob qaytarmadi.')
+    }
+    if (params.kind === 'product-price-history' && (!Array.isArray(data?.rows) || !data.rows.every((point) =>
+      Number.isFinite(Date.parse(point?.observedAt)) && Number.isFinite(point.price)))) {
+      throw new Error('Mahsulot narxlari tarixi yuklanmadi.')
     }
     return data
   },

@@ -223,19 +223,23 @@ admin('patch', '/companies/requests/{id}', 'reviewCompanyCreationRequest', 'Appr
 });
 admin('get', '/snapshot', 'getAdminSnapshot', 'Read the administration dashboard snapshot', snapshot);
 const feedKinds = ['overview', 'products', 'merchants', 'categories', 'offers', 'history', 'chart', 'imports',
-  'alerts', 'competition-signals', 'alert-detail', 'branch-options', 'branch-prices'];
+  'alerts', 'competition-signals', 'alert-detail', 'branch-directory', 'branch-options', 'branch-prices', 'branch-chart', 'product-price-history'];
 admin('get', '/feed', 'getAdminFeed', 'Read one administration dashboard feed', {
   params: [
     query('kind', { ...choice(...feedKinds), default: 'offers' }, 'The feed determines the columns and filters.'),
     ...paging, query('q', string, 'Search directory, offers, or history.'), query('category', id, 'Directory category filter.'),
     query('type', string, 'Directory merchant type filter.'), query('product', id, 'Listing ID for offers, history, chart, or branch options.'),
     query('merchant', id, 'Merchant ID for offers, history, or chart.'),
-    query('group', id, 'Listing ID within a product group for branch options or branch prices.'),
+    query('group', id, 'Listing ID within a product group for branch options, prices, or charts.'),
+    query('days', { oneOf: [{ type: 'integer', minimum: 1, maximum: 90 }, choice('all')], default: 30 },
+      'Tashkent calendar days or all dates for branch-chart and product-price-history. A one-day branch chart shows timestamped events.'),
     query('focus', id, 'Alert ID. Required for alert-detail.'), query('status', alertStatus, 'Filter the alert feed by status.'),
-    query('open', choice('1'), 'Use 1 to show open and investigating alerts.'), ...branchFilters,
+    query('open', choice('1'), 'Use 1 to show open and investigating alerts.'),
+    ...branchFilters.map((parameter) => parameter.name === 'productId'
+      ? { ...parameter, description: 'Listing ID for branch prices. Required for product-price-history.' } : parameter),
   ],
   output: ref('AdminFeed'), errors: [404],
-  description: 'Most feeds return rows, total, and nextOffset. Branch price feeds omit total. The chart may return rows alone.',
+  description: 'The branch directory returns all branch filter labels. Branch charts page over branches linked to the selected product and return empty points where no prices match. Branch prices and branch charts omit total. The chart may return rows alone.',
 });
 for (const [path, entity, name] of [
   ['/merchants', 'AdminMerchant', 'merchant'], ['/products', 'AdminProduct', 'product'],

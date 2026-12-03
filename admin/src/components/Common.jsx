@@ -1,3 +1,4 @@
+import { usePreferences, translate } from '../data/preferences.js'
 import { ScrollBatch } from './ScrollBatch.jsx'
 import { Loading } from './Loading.jsx'
 import { useEffect, useRef } from 'react'
@@ -17,7 +18,8 @@ const tagColors = {
   Active: 'good', Archived: 'quiet', Open: 'hot', Investigating: 'warn', Closed: 'good', Ready: 'good', 'Needs review': 'warn',
 }
 export function Status({ children }) {
-  return <span className={`status-pill ${tagColors[children] || 'quiet'}`}>{statusLabel(children)}</span>
+  const { t } = usePreferences()
+  return <span className={`status-pill ${tagColors[children] || 'quiet'}`}>{t(statusLabel(children))}</span>
 }
 
 export function Empty({ children }) {
@@ -25,28 +27,30 @@ export function Empty({ children }) {
 }
 
 export function FeedState({ feed, label, className = 'empty', children }) {
+  const { t } = usePreferences()
   if (feed.rows.length) return children
   if (feed.remote.busy) return <Loading className={className}>{label}</Loading>
   if (feed.error) return <div className={className} role="alert">
-    <p>{feed.error}</p><button type="button" className="btn btn-outline btn-sm mt-2" onClick={feed.retry}>Qayta urinish</button>
+    <p>{t(feed.error)}</p><button type="button" className="btn btn-outline btn-sm mt-2" onClick={feed.retry}>{t('Qayta urinish')}</button>
   </div>
   return children
 }
 
 export function OffersTable({ db, offers, remote }) {
+  const { t, language } = usePreferences()
   const products = Object.fromEntries(db.products.map((item) => [item.id, item]))
   const merchants = Object.fromEntries(db.merchants.map((item) => [item.id, item]))
   if (!offers.length) return remote?.busy
-    ? <Loading className="empty">Takliflar yuklanmoqda…</Loading>
-    : <Empty>Filtrlarga mos narx yozuvlari topilmadi.</Empty>
+    ? <Loading className="empty">{t('Takliflar yuklanmoqda…')}</Loading>
+    : <Empty>{t('Filtrlarga mos narx yozuvlari topilmadi.')}</Empty>
   return <div className="table-scroll"><table className="table market-table">
-    <thead><tr><th>Mahsulot</th><th>Sotuvchi</th><th>Qadoq narxi</th><th>Birlik narxi</th><th>Kuzatuv sanasi</th><th>Manba</th></tr></thead>
+    <thead><tr><th>{t('Mahsulot')}</th><th>{t('Sotuvchi')}</th><th>{t('Qadoq narxi')}</th><th>{t('Birlik narxi')}</th><th>{t('Kuzatuv sanasi')}</th><th>{t('Manba')}</th></tr></thead>
     <tbody><ScrollBatch items={offers} as="tr" columns={6} remote={remote}>{(item) => <tr key={item.id}>
       <td className="font-semibold">{displayName(products[item.productId]) || item.productId}</td>
       <td>{displayName(merchants[item.merchantId]) || item.merchantId}</td>
-      <td className="whitespace-nowrap">{asMoney(item.price)}<small>{decimal.format(item.quantity)} {unitLabel(products[item.productId]?.unit)}</small></td>
-      <td className="font-medium whitespace-nowrap">{asMoney(unitPrice(item))}<small>1 {unitLabel(products[item.productId]?.unit)} uchun</small></td>
-      <td className="whitespace-nowrap">{dateLabel(item.date)}</td><td>{sourceLabel(item.source)}</td>
+      <td className="whitespace-nowrap">{asMoney(item.price, language)}<small>{decimal.format(item.quantity, language)} {t(unitLabel(products[item.productId]?.unit))}</small></td>
+      <td className="font-medium whitespace-nowrap">{asMoney(unitPrice(item), language)}<small>1 {t(unitLabel(products[item.productId]?.unit))}{' ' + t('uchun')}</small></td>
+      <td className="whitespace-nowrap">{dateLabel(item.date, {}, language)}</td><td>{t(sourceLabel(item.source))}</td>
     </tr>}</ScrollBatch></tbody>
   </table></div>
 }
@@ -57,7 +61,7 @@ function csvCell(value) {
 }
 
 function downloadCsv(db, offers) {
-  const rows = [['Mahsulot', 'Sotuvchi', 'Sana', 'Narx (so‘m)', 'Miqdor', 'Birlik', 'Birlik narxi (so‘m)', 'Manba']]
+  const rows = [[translate('Mahsulot'), translate('Sotuvchi'), translate('Sana'), translate('Narx (so‘m)'), translate('Miqdor'), translate('Birlik'), translate('Birlik narxi (so‘m)'), translate('Manba')]]
   for (const offer of offers) {
     const product = db.products.find(({ id }) => id === offer.productId)
     const merchant = db.merchants.find(({ id }) => id === offer.merchantId)
@@ -73,12 +77,13 @@ function downloadCsv(db, offers) {
 }
 
 export function ExportPrices({ db, offers }) {
+  const { t } = usePreferences()
   return <button className="btn btn-outline action-secondary" type="button" disabled={!offers.length} onClick={() => downloadCsv(db, offers)}>
-    <ArrowDownToLine size={17} /> Yuklangan yozuvlarni CSV qilish
-  </button>
+    <ArrowDownToLine size={17} />{' ' + t('Yuklangan yozuvlarni CSV qilish')}</button>
 }
 
 export function Editor({ title, close, children }) {
+  const { t } = usePreferences()
   const dialog = useRef(null)
   useEffect(() => {
     dialog.current.showModal()
@@ -86,10 +91,10 @@ export function Editor({ title, close, children }) {
   return <dialog ref={dialog} className="modal" onClose={close} aria-labelledby="editor-title">
     <div className="modal-box editor">
       <div className="mb-5 flex items-center justify-between"><h2 id="editor-title">{title}</h2>
-        <button className="btn btn-square btn-ghost btn-sm" type="button" onClick={close} aria-label="Tahrirlash oynasini yopish"><X size={18} /></button>
+        <button className="btn btn-square btn-ghost btn-sm" type="button" onClick={close} aria-label={t('Tahrirlash oynasini yopish')}><X size={18} /></button>
       </div>
       {children}
     </div>
-    <form method="dialog" className="modal-backdrop"><button aria-label="Tahrirlash oynasini yopish">Yopish</button></form>
+    <form method="dialog" className="modal-backdrop"><button aria-label={t('Tahrirlash oynasini yopish')}>{t('Yopish')}</button></form>
   </dialog>
 }
