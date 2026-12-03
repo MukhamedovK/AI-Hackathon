@@ -6,6 +6,7 @@ import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import '../src/app.js';
 import areaDefinitions from '../src/config/areas.json' with { type: 'json' };
+import { demoCompanyName, demoMarketName, previousRetailProfiles, retailProfiles } from './demo-retailers.mjs';
 
 const models = ['Area', 'Branch', 'BranchStock', 'Category', 'Comment', 'Company', 'MarketEntry',
   'PriceImport', 'PriceObservation', 'Product', 'ProductOpen', 'Rating', 'Sale'];
@@ -33,8 +34,9 @@ const command = process.argv[2];
 const apply = command === '--apply';
 const inspect = command === '--inspect';
 const backfill = command === '--backfill-branch-coordinates';
+const useRetailProfiles = command === '--apply-demo-retailers';
 const safeDirectory = process.argv[3];
-const expectedDb = backfill ? process.argv[3] : process.argv[4];
+const expectedDb = backfill || useRetailProfiles ? process.argv[3] : process.argv[4];
 
 // Approximate city centers anchor fictional branch locations within each area.
 const areaCenters = {
@@ -102,6 +104,67 @@ async function cleanSeedLabels({ Branch, Comment, Company, MarketEntry, PriceImp
   console.log(JSON.stringify({ cleanedSeedLabels: updated }));
 }
 
+async function applyDemoRetailers({ Alert, Area, Branch, Company, MarketEntry, PriceObservation, Product }) {
+  const stats = await Company.db.transaction(async (session) => {
+    const companies = await Company.find({
+      email: /^market-\d+@example\.test$/, approvalStatus: 'active',
+    }).select('name email').session(session).lean();
+    companies.sort((a, b) => a.email.localeCompare(b.email, 'en', { numeric: true }));
+    if (!companies.length || companies.length > retailProfiles.length) throw new Error('Demo retailer count does not match the profile list.');
+    const areas = await Area.find().select('code').session(session).lean();
+    const areasByCode = new Map(areas.map(({ code, _id }) => [code, _id]));
+    const changes = { companies: 0, branches: 0, observationLocations: 0, markets: 0, alertLocations: 0 };
+    for (const [index, company] of companies.entries()) {
+      const profile = retailProfiles[index];
+      const area = areasByCode.get(profile.areaCode);
+      const branchId = id('branch:' + company._id);
+      const branch = await Branch.findOne({ _id: branchId, company: company._id }).session(session).lean();
+      const companyName = demoCompanyName(profile, index);
+      const seedNumber = company.email.match(/\d+/)[0];
+      const seedName = 'Bozor ' + seedNumber;
+      const seedBranch = branch?.name === 'Asosiy filial' && [branchAddress, 'Synthetic · ' + branchAddress].includes(branch.address);
+      const appliedBranch = branch?.name === profile.name && branch.address === profile.address;
+      const previousProfile = previousRetailProfiles.get(index);
+      const previousName = previousProfile && demoCompanyName(previousProfile, index);
+      const previousBranch = previousProfile && branch?.name === previousProfile.name && branch.address === previousProfile.address;
+      if (!area || (!seedBranch && !appliedBranch && !previousBranch)
+        || ![seedName, 'Synthetic · ' + seedName, companyName, previousName].includes(company.name)) {
+        throw new Error('Demo company or branch has been edited. No changes committed.');
+      }
+      if (company.name !== companyName) {
+        await Company.updateOne({ _id: company._id }, { $set: { name: companyName } }, { session, runValidators: true });
+        changes.companies++;
+      }
+      const { name, address, coordinates } = profile;
+      if (!appliedBranch || !branch.area.equals(area) || branch.coordinates?.latitude !== coordinates.latitude
+        || branch.coordinates?.longitude !== coordinates.longitude) {
+        await Branch.updateOne({ _id: branchId }, { $set: { area, name, address, coordinates } }, { session, runValidators: true });
+        changes.branches++;
+      }
+      const products = await Product.find({ company: company._id, branch: branchId }).distinct('_id').session(session);
+      if (previousBranch) {
+        const alerts = await Alert.updateMany({
+          companyId: company._id, branchId, 'merchant.name': previousName,
+          reason: /^Demo ogohlantirishi\./, 'current.source': 'Demo narx kuzatuvi',
+        }, { $set: { 'merchant.name': companyName, 'branch.name': name, 'branch.address': address,
+          'branch.coordinates': coordinates } }, { session });
+        changes.alertLocations += alerts.modifiedCount;
+      }
+      const observations = await PriceObservation.updateMany({
+        productId: { $in: products }, merchantId: company._id, source: { $in: [legacyBatch, batch] },
+        listing: { $exists: true }, 'listing.area': { $ne: area },
+      }, { $set: { 'listing.area': area } }, { session });
+      changes.observationLocations += observations.modifiedCount;
+    }
+    const market = await MarketEntry.updateOne({
+      _id: id('external:seller'), name: { $in: ['Mustaqil bozor', 'Synthetic · Mustaqil bozor'] },
+    }, { $set: { name: demoMarketName } }, { session, runValidators: true });
+    changes.markets = market.modifiedCount;
+    return { ...changes, retailerProfiles: companies.length };
+  });
+  console.log(JSON.stringify({ demoRetailers: stats }));
+}
+
 function generate(existing, memberships) {
   const data = Object.fromEntries(models.map((name) => [name, []]));
   const existingIds = new Set(existing.map(({ _id }) => String(_id)));
@@ -128,6 +191,7 @@ function generate(existing, memberships) {
     email: 'pending@example.test', company_rating: 4.2, approvalStatus: 'pending' });
   retained.delete(String(pendingCompany));
   const seenCeo = new Set();
+  let retailIndex = 0;
   for (let i = 0; i < 10; i++) {
     const _id = id('company:' + i);
     const ceo = user('Seller-' + i, 'merchant', { company: _id, companyStatus: 'active' });
@@ -140,16 +204,18 @@ function generate(existing, memberships) {
     const { _id, ceo, approvalStatus = 'active', workers = [], joinRequests = [] } = company;
     if (!ceo || seenCeo.has(String(ceo))) throw new Error('An existing company link has no unique owner.');
     seenCeo.add(String(ceo));
-    const area = data.Area[i % data.Area.length];
+    const profile = approvalStatus === 'active' ? retailProfiles[retailIndex++] : undefined;
+    const area = profile ? data.Area.find(({ code }) => code === profile.areaCode) : data.Area[i % data.Area.length];
     const entry = { _id, ceo, approvalStatus, workers, joinRequests, products: [],
-      name: 'Bozor ' + (i + 1), email: 'market-' + (i + 1) + '@example.test',
+      name: profile ? demoCompanyName(profile, retailIndex - 1) : 'Bozor ' + (i + 1), email: 'market-' + (i + 1) + '@example.test',
       company_rating: 4 + (i % 10) / 10 };
     if (_id.equals(id('company:0'))) entry.joinRequests = [...new Map([...joinRequests, joiner].map((key) => [String(key), key])).values()];
     data.Company.push(entry);
     if (approvalStatus !== 'active') continue;
     const branch = id('branch:' + _id);
-    const coordinates = branchCoordinates(branch, area._id);
-    data.Branch.push({ _id: branch, company: _id, area: area._id, coordinates, name: 'Asosiy filial', address: branchAddress });
+    data.Branch.push({ _id: branch, company: _id, area: area._id,
+      coordinates: profile?.coordinates ?? branchCoordinates(branch, area._id),
+      name: profile?.name ?? 'Asosiy filial', address: profile?.address ?? branchAddress });
     const productKeys = goods.map((_, index) => id('product:' + _id + ':' + index));
     if (i === 0 || data.Product.length === 0) {
       productKeys.push(...favorites.filter((value) => !productKeys.some((key) => key.equals(value))));
@@ -193,7 +259,7 @@ function generate(existing, memberships) {
   const trackedSeller = id('external:seller');
   const trackedProduct = id('external:product');
   data.MarketEntry.push(
-    { _id: trackedSeller, kind: 'merchant', name: 'Mustaqil bozor', active: true, type: 'Market', region: 'Toshkent shahri' },
+    { _id: trackedSeller, kind: 'merchant', name: demoMarketName, active: true, type: 'Market', region: 'Toshkent shahri' },
     { _id: trackedProduct, kind: 'product', name: 'Import guruchi', active: true, unit: 'kg', categoryId: categories.get('Oziq-ovqat') },
   );
   for (const [i, price] of [10000, 10400, 13500].entries()) data.PriceObservation.push({
@@ -204,10 +270,10 @@ function generate(existing, memberships) {
   return { data, syntheticUsers, csv: labels.join('\n') + '\n' };
 }
 
-if (!apply && !inspect && !backfill) {
-  throw new Error('Use --inspect, --apply BACKUP_DIRECTORY EXPECTED_DATABASE, or --backfill-branch-coordinates EXPECTED_DATABASE.');
+if (!apply && !inspect && !backfill && !useRetailProfiles) {
+  throw new Error('Use --inspect, --apply BACKUP_DIRECTORY EXPECTED_DATABASE, --backfill-branch-coordinates EXPECTED_DATABASE, or --apply-demo-retailers EXPECTED_DATABASE.');
 }
-if (backfill && !expectedDb) throw new Error('The exact database name is required.');
+if ((backfill || useRetailProfiles) && !expectedDb) throw new Error('The exact database name is required.');
 if (apply && (!safeDirectory || !isAbsolute(safeDirectory) || !expectedDb)) {
   throw new Error('An absolute backup directory and exact database name are required.');
 }
@@ -223,13 +289,14 @@ try {
 try {
   const database = mongoose.connection.name;
   const { User, Company } = mongoose.models;
-  if ((apply || backfill) && database !== expectedDb) throw new Error('Database name does not match the approved target.');
+  if ((apply || backfill || useRetailProfiles) && database !== expectedDb) throw new Error('Database name does not match the approved target.');
   const counts = Object.fromEntries(await Promise.all(models.map(async (name) => [name, await mongoose.models[name].countDocuments()])));
   console.log(JSON.stringify({ database, users: await User.countDocuments(), counts }));
   if (backfill) {
     await backfillBranchCoordinates(mongoose.models.Branch);
     await cleanSeedLabels(mongoose.models);
   }
+  if (useRetailProfiles) await applyDemoRetailers(mongoose.models);
   if (apply) {
     const diff = relative(fileURLToPath(new URL('../../', import.meta.url)), safeDirectory);
     if (!diff.startsWith('..') && !isAbsolute(diff)) throw new Error('Store backups outside the repository.');

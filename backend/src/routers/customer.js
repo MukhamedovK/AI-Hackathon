@@ -19,6 +19,22 @@ const recommendationLimit = 2;
 const favoriteInput = z.strictObject({ saved: z.boolean() });
 const normalized = (value) => String(value ?? '').normalize('NFKC').replace(/[‘’ʻʼ`]/gu, "'").toLowerCase().trim().replace(/\s+/g, ' ');
 const productKey = ({ name, categoryId, unit }) => JSON.stringify([normalized(name), categoryId, unit]);
+const radians = (value) => value * Math.PI / 180;
+const unitPrice = ({ price, quantity }) => price / quantity;
+
+function proximity({ lat, lng }) {
+  if (typeof lat !== 'string' || !lat.trim() || typeof lng !== 'string' || !lng.trim()) return null;
+  const latitude = Number(lat);
+  const longitude = Number(lng);
+  if (!(Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180)) return null;
+  return ({ coordinates: point } = {}) => {
+    if (!(Math.abs(point?.latitude) <= 90 && Math.abs(point?.longitude) <= 180)
+      || !Number.isFinite(point.latitude) || !Number.isFinite(point.longitude)) return Infinity;
+    const arc = Math.sin(radians(point.latitude - latitude) / 2) ** 2
+      + Math.cos(radians(latitude)) * Math.cos(radians(point.latitude)) * Math.sin(radians(point.longitude - longitude) / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(Math.min(1, arc)));
+  };
+}
 
 function distinctOffers(offers) {
   const seen = new Set();
@@ -138,7 +154,8 @@ export function createCustomerRouter(authenticate) {
   router.get('/catalog', async (req, res) => {
     if (req.query.limit === undefined && req.query.offset === undefined) return res.json(await shopperCatalog());
     const { limit, offset } = pagination(req.query);
-    const { productId, area, category, q, sort, lat, lng, saved } = req.query;
+    const { productId, area, category, q, sort, saved } = req.query;
+    const distanceTo = ['nearest', 'recommended'].includes(sort) && proximity(req.query);
     const catalog = productId ? await shopperCatalog(false, false, productId) : await currentCatalog();
     const groups = new Map();
     const byListing = new Map();
@@ -152,9 +169,7 @@ export function createCustomerRouter(authenticate) {
       group.products.push(item);
       byListing.set(item.id, group);
     }
-    const latitude = Number(lat);
-    const longitude = Number(lng);
-    const rad = (value) => value * Math.PI / 180;
+    const views = new Map(catalog.products.map(({ id, viewCount }) => [id, viewCount ?? 0]));
     for (const offer of catalog.currentOffers) {
       const merchant = merchants.get(offer.merchantId);
       if (area && area !== merchant.areaCode && normalized(area) !== normalized(merchant.region)) continue;
@@ -164,12 +179,12 @@ export function createCustomerRouter(authenticate) {
         group.price = offer.price / offer.quantity;
         group.cheapest = offer;
       }
-      const point = offer.branch?.coordinates;
-      if (sort === 'nearest' && point && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180) {
-        const arc = Math.sin(rad(point.latitude - latitude) / 2) ** 2
-          + Math.cos(rad(latitude)) * Math.cos(rad(point.latitude)) * Math.sin(rad(point.longitude - longitude) / 2) ** 2;
-        if (arc < group.distance) {
-          group.distance = arc;
+      if (distanceTo && offer.branch) {
+        const distance = distanceTo(offer.branch);
+        if (!Number.isFinite(distance)) continue;
+        group.views = Math.max(group.views ?? 0, views.get(offer.productId));
+        if (distance < group.distance || (distance === group.distance && unitPrice(offer) < unitPrice(group.nearest))) {
+          group.distance = distance;
           group.nearest = offer;
         }
       }
@@ -182,7 +197,8 @@ export function createCustomerRouter(authenticate) {
           && normalized(item.name + ' ' + (categories.get(item.categoryId) ?? '')).includes(normalized(q));
     });
     if (sort === 'cheapest') matching.sort((a, b) => a.price - b.price);
-    if (sort === 'nearest') matching.sort((a, b) => a.distance - b.distance);
+    if (distanceTo) matching.sort((a, b) => a.distance - b.distance
+      || (sort === 'recommended' ? (b.views ?? 0) - (a.views ?? 0) : 0));
     const selected = productId ? matching : matching.slice(offset, offset + limit);
     const productOffers = productId ? selected.flatMap(({ offers }) => distinctOffers(offers)) : [];
     const offers = productId ? productOffers.slice(offset, offset + limit) : selected.flatMap(({ cheapest, nearest }) =>
@@ -204,6 +220,35 @@ export function createCustomerRouter(authenticate) {
 
   router.get('/recommendations', async (req, res) => {
     const catalog = await currentCatalog();
+    const distanceTo = proximity(req.query);
+    if ((req.query.lat !== undefined || req.query.lng !== undefined) && !distanceTo) {
+      throw new HttpError(400, 'Supply valid latitude and longitude.');
+    }
+    if (distanceTo) {
+      const byListing = new Map(catalog.products.map((product) => [product.id, product]));
+      const groups = new Map();
+      for (const offer of catalog.currentOffers) {
+        if (!offer.branch) continue;
+        const distanceKm = distanceTo(offer.branch);
+        if (!Number.isFinite(distanceKm)) continue;
+        const product = byListing.get(offer.productId);
+        const key = productKey(product);
+        const group = groups.get(key) ?? { id: product.id, viewCount: 0, distance: Infinity, offers: [] };
+        group.viewCount = Math.max(group.viewCount, product.viewCount);
+        group.distance = Math.min(group.distance, distanceKm);
+        group.offers.push({ ...offer, distanceKm });
+        groups.set(key, group);
+      }
+      const ranked = [...groups.entries()].sort(([, a], [, b]) => a.distance - b.distance
+        || b.viewCount - a.viewCount || a.id.localeCompare(b.id)).slice(0, recommendationLimit);
+      const selectedKeys = new Set(ranked.map(([key]) => key));
+      const currentOffers = ranked.flatMap(([, group]) => distinctOffers(group.offers)
+        .sort((a, b) => a.distanceKm - b.distanceKm || unitPrice(a) - unitPrice(b)).slice(0, 3));
+      const merchantIds = new Set(currentOffers.map(({ merchantId }) => merchantId));
+      return res.json({ recommendations: ranked.map(([, { id, viewCount }]) => ({ productId: id, viewCount })),
+        catalog: { products: catalog.products.filter((product) => selectedKeys.has(productKey(product))),
+          currentOffers, categories: catalog.categories, merchants: catalog.merchants.filter(({ id }) => merchantIds.has(id)) } });
+    }
     const inStock = new Set(catalog.currentOffers.map(({ productId }) => productId));
     const ranked = catalog.products.filter(({ id, viewCount }) => inStock.has(id) && viewCount > 0)
       .sort((a, b) => b.viewCount - a.viewCount || a.id.localeCompare(b.id));

@@ -10,6 +10,9 @@ import { demoCategoryIds, demoCompanyIds } from './market-provenance.js';
 import { listingPrice, listingSource } from './price-monitoring.js';
 import { Area } from '../models/area.js';
 import { listingBranches } from './branch-locations.js';
+import { alertDetails, alertFeed, branchHistory, branchOptions } from './alerts.js';
+import { HttpError } from '../http.js';
+import { objectId } from '../routers/catalog-shared.js';
 
 const normal = (value) => String(value ?? '').normalize('NFKC').replace(/[‘’ʻʼ`]/gu, "'").trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -141,6 +144,12 @@ function readDirectory() {
 
 export async function dashboardFeed(query, { limit, offset }, existingDirectory) {
   const page = (rows, total = rows.length) => ({ rows, total, nextOffset: offset + limit < total ? offset + limit : null });
+  if (query.kind === 'alerts') return alertFeed(query, { limit, offset });
+  if (query.kind === 'branch-prices' && !query.group) return branchHistory(query, { limit, offset });
+  if (query.kind === 'alert-detail') {
+    if (!objectId.safeParse(query.focus).success) throw new HttpError(400, 'Invalid alert ID.');
+    return alertDetails(query.focus);
+  }
   if (query.kind === 'imports') {
     const [total, rows] = await Promise.all([
       PriceImport.countDocuments(),
@@ -151,11 +160,17 @@ export async function dashboardFeed(query, { limit, offset }, existingDirectory)
     })), total);
   }
   const directory = existingDirectory ?? await readDirectory();
+  if (query.kind === 'branch-options' || query.kind === 'branch-prices') {
+    const group = directory.productGroups.find(({ listingIds }) => listingIds.includes(query.group ?? query.product));
+    if (query.kind === 'branch-prices') return branchHistory({ branchId: query.branchId }, { limit, offset }, group?.listingIds ?? []);
+    const rows = group ? await branchOptions(group.listingIds) : [];
+    return { rows, total: rows.length, nextOffset: null };
+  }
   if (query.kind === 'overview') {
     const [offers, history, alerts] = await Promise.all([
       dashboardFeed({ kind: 'offers' }, { limit: 6, offset: 0 }, directory),
       dashboardFeed({ kind: 'history' }, { limit: 1, offset: 0 }, directory),
-      dashboardFeed({ kind: 'alerts', open: '1' }, { limit: 4, offset: 0 }, directory),
+      alertFeed({ open: '1' }, { limit: 4, offset: 0 }),
     ]);
     return page([{ offers: offers.rows, offerCount: offers.total, observationCount: history.total,
       latestDate: history.rows[0]?.date ?? null, alerts: alerts.rows, alertCount: alerts.total }]);
@@ -192,37 +207,15 @@ export async function dashboardFeed(query, { limit, offset }, existingDirectory)
     const [rows, total] = await Promise.all([fetchQuery.skip(offset).limit(limit), PriceObservation.countDocuments(filter)]);
     return page(rows.map(serializeObservation), total);
   }
-  const isHistoryOrAlerts = query.kind === 'history' || query.kind === 'alerts';
   // Search matches the product and merchant names, so it can run after keeping
   // only the latest observation per pair for the current-offer list.
-  const stored = isHistoryOrAlerts ? await fetchQuery : await PriceObservation.aggregate([
+  const stored = query.kind === 'history' ? await fetchQuery : await PriceObservation.aggregate([
     { $match: Object.fromEntries(Object.entries(filter).map(([key, { $in }]) =>
       [key, { $in: $in.map((id) => new Types.ObjectId(id)) }])) },
     { $sort: { date: -1, _id: 1 } },
     { $group: { _id: { product: '$productId', merchant: '$merchantId' }, entry: { $first: '$$ROOT' } } },
     { $replaceWith: '$entry' },
   ]);
-  if (query.kind === 'alerts') {
-    const latest = new Map();
-    const alerts = [];
-    for (const item of stored) {
-      const row = serializeObservation(item);
-      const key = row.productId + ':' + row.merchantId;
-      const current = latest.get(key);
-      latest.set(key, { row, status: item.reviewStatus ?? 'Open' });
-      const product = products.get(row.productId);
-      const merchant = merchants.get(row.merchantId);
-      const ratio = current ? (current.row.price / current.row.quantity) / (row.price / row.quantity) : 0;
-      if (product?.active && merchant?.active && row.price > 0 && ratio >= 1.12
-        && (!query.status || query.status === current.status) && (!query.open || current.status !== 'Closed')) {
-        alerts.push({ id: current.row.id, current: current.row, previous: row, merchant, product,
-          status: current.status, change: (ratio - 1) * 100 });
-      }
-    }
-    alerts.sort((a, b) => b.current.date.localeCompare(a.current.date) || b.change - a.change);
-    if (query.focus) return page(alerts.filter(({ id }) => id === query.focus));
-    return page(alerts.slice(offset, offset + limit), alerts.length);
-  }
   const rows = stored.map(serializeObservation).filter(matches);
   if (query.kind === 'history') return page(rows.slice(offset, offset + limit), rows.length);
   const latest = new Map();

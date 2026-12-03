@@ -2,6 +2,7 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
+import { mountSwagger } from './docs/swagger.js';
 import { errorHandler } from './http.js';
 import { RefreshSession } from './models/refresh-session.js';
 import { User } from './models/user.js';
@@ -14,6 +15,7 @@ import { createCommentRouter } from './routers/comments.js';
 import { createCompanyRouter } from './routers/companies.js';
 import { createCustomerRouter } from './routers/customer.js';
 import { createMerchantWorkspaceRouter } from './routers/merchant-workspace.js';
+import { createMonitoringRouter } from './routers/monitoring.js';
 import { createProductRouter } from './routers/products.js';
 import { createRatingRouter } from './routers/ratings.js';
 import { createSessions } from './sessions.js';
@@ -33,6 +35,7 @@ export function createApp(config, { users = User, refreshSessions = RefreshSessi
   app.use('/api/auth', createAuthRouter(config, users, sessions));
   app.use('/api/admin/companies', createAdminCompaniesRouter(sessions.authenticate));
   app.use('/api/admin', createAdminDashboardRouter(sessions.authenticate));
+  app.use('/api/monitoring', createMonitoringRouter(config.monitoringAgentToken));
   app.use('/api/companies', createCompanyRouter(sessions.authenticate));
   app.use('/api/customer', createCustomerRouter(sessions.authenticate));
   app.use('/api/merchants/me', createMerchantWorkspaceRouter(sessions.authenticate));
@@ -41,6 +44,7 @@ export function createApp(config, { users = User, refreshSessions = RefreshSessi
   app.use('/api/products', createProductRouter(sessions.authenticate));
   app.use('/api/categories', createCategoryRouter(sessions.authenticate));
   app.use('/api/ratings', createRatingRouter(sessions.authenticate));
+  mountSwagger(app);
 
   app.use((req, res) => res.status(404).json({ error: 'Route not found.' }));
   app.use(errorHandler);

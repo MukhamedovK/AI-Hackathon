@@ -5,8 +5,10 @@ import { test } from 'node:test';
 import argon2 from 'argon2';
 import mongoose from 'mongoose';
 import { createApp } from '../src/app.js';
+import { Alert } from '../src/models/alert.js';
 import { Area } from '../src/models/area.js';
 import { Branch } from '../src/models/branch.js';
+import { BranchPriceObservation } from '../src/models/branch-price-observation.js';
 import { BranchStock } from '../src/models/branch-stock.js';
 import { Category } from '../src/models/category.js';
 import { Company } from '../src/models/company.js';
@@ -34,7 +36,7 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
       await mongoose.disconnect();
     }
   });
-  await Promise.all([Area, Branch, BranchStock, Category, Company, MarketEntry, PriceImport, PriceObservation, Product, Rating, RefreshSession, Sale, User]
+  await Promise.all([Alert, Area, Branch, BranchPriceObservation, BranchStock, Category, Company, MarketEntry, PriceImport, PriceObservation, Product, Rating, RefreshSession, Sale, User]
     .map((Model) => Model.init()));
 
   const company = await Company.create({
@@ -67,8 +69,10 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
     area: area._id, rating: rating._id, price: 1, stock: 10, description: 'Demo fixture', image: 'https://example.test/demo.jpg',
   });
 
+  const monitoringAgentToken = randomUUID() + randomUUID();
   const server = createApp({
     secureCookies: false, accessSecret: new Uint8Array(32).fill(91), corsOrigins: [],
+    monitoringAgentToken,
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise((resolve) => server.close(resolve)));
@@ -135,9 +139,8 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
   assert.equal(published.body.imports[0].added, 2);
   const observation = published.body.observations.find(({ date }) => date === secondRow.date);
   const reviewed = await api('PATCH', '/alerts/' + observation.id, { status: 'Investigating' });
-  assert.equal(reviewed.status, 200);
-  assert.equal(reviewed.body.reviews[observation.id], 'Investigating');
-  assert.equal((await api('GET', '/snapshot')).body.reviews[observation.id], 'Investigating');
+  assert.equal(reviewed.status, 404);
+  assert.equal((await api('GET', '/feed?kind=alerts')).body.total, 0);
   assert.equal((await api('POST', '/imports/publish', { rows, source })).body.imports.length, 1);
   const corrected = await api('POST', '/imports/publish', { rows: [{ ...secondRow, price: 14000 }], source });
   assert.equal(corrected.body.reviews[observation.id], undefined);
@@ -183,6 +186,45 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
     stockApi('PUT', '/inventory', { ...stock, branchId: secondBranchId, quantity: 1.5 }),
   ]);
   assert.deepEqual(balances.map(({ status }) => status), [200, 200]);
+  const importObservation = (branch, price, observedAt) => api('POST', '/branch-prices', {
+    branchId: branch, productId: stock.productId, price, observedAt, quantity: 1, source: 'Branch audit',
+  });
+  const earlier = await importObservation(branchId, 120000, '2025-03-02T10:00:00Z');
+  const later = await importObservation(branchId, 150000, '2025-03-09T10:00:00Z');
+  const another = await importObservation(secondBranchId, 99000, '2025-03-09T10:00:00Z');
+  assert.deepEqual([earlier.status, later.status, another.status], [201, 201, 201]);
+  assert.equal((await importObservation(foreignBranch.id, 1, '2025-03-09T10:00:00Z')).status, 400);
+  const historyPath = '/branch-prices?productId=' + stock.productId + '&branchId=' + branchId + '&limit=20';
+  const series = await request('GET', '/monitoring' + historyPath, undefined, monitoringAgentToken);
+  assert.equal(series.status, 200);
+  assert.deepEqual(series.body.rows.map(({ price }) => price), [16000, 150000, 120000]);
+  assert.equal((await request('GET', '/monitoring' + historyPath, undefined, token)).status, 401);
+  const evidence = {
+    previousObservationId: earlier.body.observation.id, currentObservationId: later.body.observation.id,
+    reason: 'The same branch increased its price by 25 percent.',
+  };
+  const submitAlert = (body, credential = monitoringAgentToken) => request('POST', '/monitoring/alerts', body, credential);
+  assert.equal((await submitAlert(evidence, merchantToken)).status, 401);
+  assert.equal((await submitAlert({ ...evidence, currentObservationId: another.body.observation.id })).status, 400);
+  const created = await submitAlert(evidence);
+  assert.equal(created.status, 201);
+  const alert = created.body.alert;
+  assert.equal(alert.change, 25);
+  assert.deepEqual(alert.branch.coordinates, updatedPin);
+  assert.equal((await api('GET', '/feed?kind=alerts')).body.rows[0].id, alert.id);
+  const detail = (await api('GET', '/feed?kind=alert-detail&focus=' + alert.id)).body.rows[0];
+  assert.equal(detail.description, byWeight.description);
+  assert.equal(detail.region, area.name);
+  assert.equal(detail.product.unit, 'kg');
+  assert.equal(detail.branch.name, branchInput.name);
+  assert.deepEqual(detail.branch.coordinates, updatedPin);
+  assert.deepEqual(detail.priceHistory.map(({ price }) => price), [16000]);
+  assert.equal((await api('PATCH', '/alerts/' + alert.id, { status: 'Closed' })).body.alert.status, 'Closed');
+  assert.equal((await submitAlert(evidence)).body.alert.status, 'Closed');
+  assert.equal(await Alert.countDocuments(), 1);
+  assert.equal((await api('GET', '/feed?kind=alerts&open=1')).body.total, 0);
+  const branchOptions = await api('GET', '/feed?kind=branch-options&product=' + stock.productId);
+  assert.deepEqual(new Set(branchOptions.body.rows.map(({ branchId: id }) => id)), new Set([branchId, secondBranchId]));
   assert.equal((await request('PATCH', '/products/' + stock.productId, { stock: 9 }, merchantToken)).status, 409);
   const sale = { ...stock, quantity: 1.125, requestId: randomUUID() };
   const duplicateSales = await Promise.all([stockApi('POST', '/sales', sale), stockApi('POST', '/sales', sale)]);
@@ -254,4 +296,11 @@ test('admin dashboard uses MongoDB for listings, directory, imports and reviews'
   assert.deepEqual(overview.offers, allOffers.rows.slice(0, 6));
   assert.equal(overview.alertCount, openAlerts.total);
   assert.deepEqual(overview.alerts, openAlerts.rows.slice(0, 4));
+  for (const price of [17000, 18000, 19000, 20000, 21000, 22000, 22000]) {
+    assert.equal((await request('PATCH', '/products/' + stock.productId, { price }, merchantToken)).status, 200);
+  }
+  const productWithHistory = await Product.findById(stock.productId).lean();
+  assert.deepEqual(productWithHistory.priceHistory.map(({ price }) => price), [18000, 19000, 20000, 21000, 22000]);
+  const updatedDetails = (await api('GET', '/feed?kind=alert-detail&focus=' + alert.id)).body.rows[0];
+  assert.deepEqual(updatedDetails.priceHistory.map(({ price }) => price), [18000, 19000, 20000, 21000, 22000]);
 });

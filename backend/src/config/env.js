@@ -10,6 +10,7 @@ export function loadConfig(env = process.env) {
     NODE_ENV: nodeEnv = 'development',
     JWT_ACCESS_SECRET: accessSecret,
     ADMIN_ENROLLMENT_SECRET: adminEnrollmentSecret,
+    MONITORING_AGENT_TOKEN: monitoringAgentToken,
     CORS_ORIGINS: rawOrigins = 'http://localhost:5173,http://localhost:5174',
   } = env;
 
@@ -28,6 +29,9 @@ export function loadConfig(env = process.env) {
     invalid.push('ADMIN_ENROLLMENT_SECRET');
   }
   if (typeof rawOrigins !== 'string' || !corsOrigins.every(isHttpOrigin)) invalid.push('CORS_ORIGINS');
+  if (monitoringAgentToken !== undefined && (typeof monitoringAgentToken !== 'string' || monitoringAgentToken.length < 32)) {
+    invalid.push('MONITORING_AGENT_TOKEN');
+  }
   if (invalid.length) {
     throw new Error('Missing or invalid environment settings: ' + invalid.join(', '));
   }
@@ -38,6 +42,7 @@ export function loadConfig(env = process.env) {
     secureCookies: nodeEnv === 'production',
     accessSecret: new TextEncoder().encode(accessSecret),
     adminEnrollmentSecret,
+    monitoringAgentToken,
     corsOrigins,
   };
 }

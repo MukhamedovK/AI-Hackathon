@@ -12,6 +12,12 @@ From `backend/`, run `npm ci` and `npm start`. The server uses dotenv to load `b
 
 The local server listens on `127.0.0.1:3001` by default. Use a same-origin proxy from the frontend when possible. For separate local origins, configure `CORS_ORIGINS` and enable credentials on the frontend's Axios client. Production cookies require HTTPS.
 
+## API documentation
+
+Open [Swagger UI](http://127.0.0.1:3001/api/docs) to browse requests, responses, and role requirements, or download the [OpenAPI document](http://127.0.0.1:3001/api/openapi.json).
+
+To call protected user routes, run `POST /api/auth/login`, then paste the returned `token` into the `accessToken` field under **Authorize**. Swagger UI uses the refresh cookie stored by the browser for refresh and logout. Monitoring agent routes use the separate `monitoringToken` field.
+
 ## Frontend data mapping
 
 | Frontend data | MongoDB source |
@@ -25,16 +31,27 @@ The local server listens on `127.0.0.1:3001` by default. Use a same-origin proxy
 
 The static datasets in the two frontends are demo fixtures. Their synthetic prices, browser accounts and local stock changes are not imported into the configured database. For a live listing, `price` is expressed in UZS per unit. Admin CSV observations can specify a package quantity, which the dashboard uses to calculate the unit price. A regulator import can replace the monitoring value for a listing on a given day while preserving the public listing snapshot for that day.
 
+## Branch Price Monitoring
+
+- `GET /api/monitoring/branch-prices?productId=...&branchId=...&limit=20&offset=0` returns observations newest first, with `nextOffset`. The product and branch filters are optional. The optional `since` filter accepts an ISO timestamp for incremental reads.
+- `POST /api/monitoring/alerts` accepts `{ "previousObservationId": "...", "currentObservationId": "...", "reason": "..." }`. Both observations must belong to the same product and branch. The backend calculates the unit-price change. Repeating a submission for the same current observation returns the existing alert and preserves its review status.
+- The monitoring routes require `Authorization: Bearer <MONITORING_AGENT_TOKEN>`. Keep the token in the server and agent deployments. These routes are disabled when the token is unset. The agent itself runs separately.
+- An administrator can use `GET /api/admin/branch-prices` and can import a confirmed branch observation with `POST /api/admin/branch-prices`. Send `productId`, `branchId`, `observedAt` (ISO timestamp), `price` (UZS), `quantity` and `source`. Merchant listing writes record new prices for the branches offering the product.
+- The admin UI reads persisted alerts and updates their status with `PATCH /api/admin/alerts/:id`. Legacy company-level observations remain in general price monitoring. Import older branch history only when the source identifies the branch.
+- `Product.priceHistory` holds up to five effective unit prices from listing edits, oldest to newest, and skips repeated values. The alert detail reads this summary and the product's unit, while the branch timeline loads from its own paginated endpoint.
+- For existing demo listings, `node scripts/seed-alerts.mjs EXPECTED_DATABASE` fills missing product summaries and creates up to twelve demo alerts with linked branch evidence. The script uses the configured MongoDB database and keeps the original daily observations.
+- `node scripts/seed-alerts.mjs EXPECTED_DATABASE --diversify` adds a repeatable example for each demo retailer brand and rotates explicitly labeled demo source types. It writes separate branch evidence and alerts while preserving existing prices and review statuses.
+
 ## Account API
 
 Use JSON with `Content-Type: application/json`. Each account has a unique phone number. International numbers and local nine-digit Uzbek numbers are accepted. Numbers are stored in normalized international format.
 
 | Method and path | Request |
 | --- | --- |
-| `POST /api/auth/register/customer` | `firstName`, `lastName`, `phoneNumber` |
+| `POST /api/auth/register/customer` | `firstName`, `lastName`, `phoneNumber`, and optional `password` |
 | `POST /api/auth/register/merchant` | `phoneNumber`, `password`, and optionally either `company: { name, email, company_rating }` or `companyId` |
 | `POST /api/auth/register/admin` | `phoneNumber`, `password`, and the server-configured secret in `X-Admin-Enrollment-Secret`. For operator use. |
-| `POST /api/auth/login` | Merchant or admin `phoneNumber` and `password`. Returns `token`, `expiresIn`, and `user`, and sets the refresh cookie. |
+| `POST /api/auth/login` | `phoneNumber` and `password`. Returns `token`, `expiresIn`, and `user`, and sets the refresh cookie. |
 | `POST /api/auth/refresh` | Refresh cookie. Replaces it and returns a new access token. |
 | `POST /api/auth/logout` | Refresh cookie. Revokes the session and clears the cookie. |
 | `GET /api/auth/me` | `Authorization: Bearer <token>`. Shopper accounts include their saved product IDs as `favoriteIds`. |
@@ -42,9 +59,9 @@ Use JSON with `Content-Type: application/json`. Each account has a unique phone 
 
 Merchant and admin registration requires a password of at least 12 characters. A merchant who creates a company becomes its CEO. Selecting an existing company sends a pending request. An account registered with just a phone and password can finish enrollment after signing in. Merchant responses include `companyId`, `companyStatus`, and `onboardingComplete`.
 
-Customer registration creates a profile and returns its public fields. Customer sign-in requires a future phone verification flow. The API issues tokens only after merchant or admin password authentication.
+Customer registration without a password returns the public profile. A customer who supplies a password of at least eight characters receives a session and can sign in with their phone number and password.
 
-Access tokens expire after 15 minutes. Refresh sessions have a seven-day total lifetime. The database stores refresh token hashes, and each successful refresh replaces the previous token. Browser clients should send one refresh at a time.
+Access tokens expire after 24 hours. Refresh sessions have a seven-day total lifetime. The database stores refresh token hashes, and each successful refresh replaces the previous token. Browser clients should send one refresh at a time.
 
 ## Companies API
 

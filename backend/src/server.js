@@ -3,8 +3,10 @@ import { config as loadDotenv } from 'dotenv';
 import mongoose from 'mongoose';
 import { createApp } from './app.js';
 import { loadConfig } from './config/env.js';
+import { Alert } from './models/alert.js';
 import { Area } from './models/area.js';
 import { Branch } from './models/branch.js';
+import { BranchPriceObservation } from './models/branch-price-observation.js';
 import { BranchStock } from './models/branch-stock.js';
 import { Category } from './models/category.js';
 import { Comment } from './models/comment.js';
@@ -49,7 +51,9 @@ async function start() {
     User.init(),
     RefreshSession.init(),
     Area.init(),
+    Alert.init(),
     Branch.init(),
+    BranchPriceObservation.init(),
     BranchStock.init(),
     Category.init(),
     Comment.init(),

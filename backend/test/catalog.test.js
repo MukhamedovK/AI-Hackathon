@@ -260,6 +260,14 @@ test('catalog, comments and recommendations enforce role, ownership and referenc
   const grouped = await request('GET', '/customer/catalog?limit=20', { token: buyer });
   assert.equal(grouped.body.total, 1);
   assert.deepEqual(grouped.body.observations, []);
+  const geoRecommendations = await request('GET', '/customer/recommendations?lat='
+    + coordinates.latitude + '&lng=' + coordinates.longitude, { token: buyer });
+  assert.equal(geoRecommendations.status, 200);
+  assert.equal(geoRecommendations.body.recommendations.length, 1);
+  assert.deepEqual(new Set(geoRecommendations.body.catalog.currentOffers.map(({ branch: pin }) => pin.id)),
+    new Set([branch.id, otherBranch.id]));
+  assert.ok(geoRecommendations.body.catalog.currentOffers.every(({ distanceKm }) => distanceKm === 0));
+  assert.equal((await request('GET', '/customer/recommendations?lat=100&lng=0', { token: buyer })).status, 400);
   const detailPage = await request('GET', '/customer/catalog?limit=50&productId=' + product._id, { token: buyer });
   assert.equal(detailPage.body.total, 2);
   assert.equal(detailPage.body.mapOffers.length, 2);

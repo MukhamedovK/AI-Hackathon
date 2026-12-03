@@ -11,6 +11,9 @@ import { pagination } from '../pagination.js';
 import { previewCsv, validDate } from '../services/admin-csv.js';
 import { observationKey } from '../services/price-monitoring.js';
 import { objectId, readId } from './catalog-shared.js';
+import { addBranchObservation, alertInput, branchHistory, branchObservationInput, reviewAlert } from '../services/alerts.js';
+import { alertStatuses } from '../models/alert.js';
+import { postAlert } from './monitoring.js';
 
 const name = z.string().trim().min(2).max(150);
 const merchantInput = z.strictObject({
@@ -31,7 +34,7 @@ const priceRow = z.object({
   errors: z.array(z.string()).max(0).optional(),
 });
 const publishInput = z.strictObject({ source: label, rows: z.array(priceRow).min(1).max(500) });
-const reviewInput = z.strictObject({ status: z.enum(['Open', 'Investigating', 'Closed']) });
+const reviewInput = z.strictObject({ status: z.enum(alertStatuses) });
 
 async function saveDirectoryEntry(kind, fields, id) {
   await MarketEntry.db.transaction(async (session) => {
@@ -161,26 +164,13 @@ export function createAdminDashboardRouter(authenticate) {
     res.json(await dashboardSnapshot(req.query.compact === '1'));
   });
 
+  router.get('/branch-prices', async (req, res) => res.json(await branchHistory(req.query, pagination(req.query))));
+  router.post('/branch-prices', validate(branchObservationInput), async (req, res) => {
+    res.status(201).json({ observation: await addBranchObservation(req.body) });
+  });
+  router.post('/alerts', validate(alertInput), postAlert);
   router.patch('/alerts/:id', validate(reviewInput), async (req, res) => {
-    const id = readId(req, 'Observation');
-    const current = await PriceObservation.findById(id).lean();
-    if (!current) throw new HttpError(404, 'Observation not found.');
-    const directory = await monitoringDirectory();
-    const product = directory.products.find((item) => item.id === String(current.productId));
-    const merchant = directory.merchants.find((item) => item.id === String(current.merchantId));
-    const previous = await PriceObservation.findOne({
-      productId: current.productId, merchantId: current.merchantId, date: { $lt: current.date },
-    }).sort({ date: -1 }).lean();
-    if (!(product?.active && merchant?.active && previous?.price > 0)
-      || current.price / current.quantity / (previous.price / previous.quantity) < 1.12) {
-      throw new HttpError(404, 'Price alert not found.');
-    }
-    const review = await PriceObservation.updateOne(
-      { _id: id, price: current.price, quantity: current.quantity },
-      { $set: { reviewStatus: req.body.status } }, { runValidators: true },
-    );
-    if (!review.matchedCount) throw new HttpError(409, 'The price changed. Reopen the alert and review it again.');
-    res.json(await dashboardSnapshot(req.query.compact === '1'));
+    res.json({ alert: await reviewAlert(readId(req, 'Alert'), req.body.status) });
   });
 
   return router;
